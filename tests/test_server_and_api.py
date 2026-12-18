@@ -584,8 +584,9 @@ def test_stream_message_emits_and_persists_knowledge_base_and_web_sources(
     events = _parse_sse(res.text)
 
     tool_starts = [data for name, data in events if name == "tool_start"]
-    assert tool_starts[0]["label"] == 'Searching Nairametrics archive for "NGX banking earnings"'
-    assert tool_starts[1]["label"] == 'Searching the web for "CBN MPR decision"'
+    assert "Nairametrics" not in tool_starts[0]["label"]
+    assert "NGX banking earnings" in tool_starts[0]["label"]
+    assert "CBN MPR decision" in tool_starts[1]["label"]
 
     tool_ends = [data for name, data in events if name == "tool_end"]
     assert tool_ends[0]["sources"] == [{"label": "Knowledge base"}]

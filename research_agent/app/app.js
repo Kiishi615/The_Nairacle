@@ -29,6 +29,7 @@
     abortCtrl: null,
     loadToken: 0,
     confirmDeleteId: null,
+    editingSessionId: null,
     retryFn: null,
     sidebarDesktopCollapsed: false,
     creatingSession: false,
@@ -79,7 +80,6 @@
     infoPanel: $("#info-panel"),
     threadTitle: $("#thread-title"),
     sList: $("#session-list"),
-    sCount: $("#session-count"),
     errorBanner: $("#error-banner"),
     errorText: $("#error-banner-text"),
     btnErrorRetry: $("#btn-error-retry"),
@@ -515,6 +515,7 @@
     abortActiveStream();
     st.activeId = id;
     st.confirmDeleteId = null;
+    st.editingSessionId = null;
     renderSessions();
     updateThreadTitle();
     if (!isDesktop()) closeSidebar();
@@ -522,8 +523,24 @@
     await loadMessages(id);
   }
 
+  function renameSession(id, rawTitle) {
+    const cleaned = String(rawTitle || "").trim().slice(0, 80);
+    st.editingSessionId = null;
+    if (cleaned) {
+      const sess = st.sessions.find((s) => s.id === id);
+      if (sess) {
+        sess.title = cleaned;
+        persistSessions();
+        updateThreadTitle();
+        announce("Chat renamed.");
+      }
+    }
+    renderSessions();
+  }
+
   async function delSession(id) {
     st.confirmDeleteId = null;
+    if (st.editingSessionId === id) st.editingSessionId = null;
     st.sessions = st.sessions.filter((s) => s.id !== id);
     if (st.activeId === id) {
       abortActiveStream();
@@ -543,24 +560,74 @@
   /* ------------------------------------------------------------------ */
   function renderSessions() {
     const list = el.sList;
-    el.sCount.textContent = st.sessions.length ? String(st.sessions.length) : "";
     list.innerHTML = "";
 
     if (!st.sessions.length) {
       const empty = document.createElement("div");
       empty.className = "sidebar__empty";
-      empty.textContent = "No research sessions yet.";
+      empty.textContent = "No chats yet.";
       list.appendChild(empty);
       return;
     }
 
+    let renameInputToFocus = null;
     const frag = document.createDocumentFragment();
     for (const s of st.sessions) {
       const isActive = s.id === st.activeId;
       const isConfirming = st.confirmDeleteId === s.id;
+      const isEditing = st.editingSessionId === s.id;
 
       const row = document.createElement("div");
       row.className = "session-row" + (isActive ? " is-active" : "");
+
+      if (isEditing) {
+        const form = document.createElement("form");
+        form.className = "session-rename-form";
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "session-rename-input";
+        input.maxLength = 80;
+        input.value = s.title || "";
+        input.setAttribute("aria-label", "Rename chat title");
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            st.editingSessionId = null;
+            renderSessions();
+          }
+        });
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "submit";
+        saveBtn.className = "session-confirm__btn session-confirm__btn--save";
+        saveBtn.textContent = "Save";
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "session-confirm__btn";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          st.editingSessionId = null;
+          renderSessions();
+        });
+
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          renameSession(s.id, input.value);
+        });
+
+        form.appendChild(input);
+        form.appendChild(saveBtn);
+        form.appendChild(cancelBtn);
+        row.appendChild(form);
+        renameInputToFocus = input;
+        frag.appendChild(row);
+        continue;
+      }
 
       const btn = document.createElement("button");
       btn.type = "button";
@@ -570,7 +637,7 @@
 
       const titleSpan = document.createElement("span");
       titleSpan.className = "session-item__title";
-      titleSpan.textContent = s.title || "Untitled research";
+      titleSpan.textContent = s.title || "Untitled chat";
       btn.appendChild(titleSpan);
 
       const meta = formatSessionMeta(s);
@@ -592,7 +659,7 @@
         confirmBtn.type = "button";
         confirmBtn.className = "session-confirm__btn session-confirm__btn--danger";
         confirmBtn.textContent = "Delete";
-        confirmBtn.setAttribute("aria-label", "Confirm delete " + (s.title || "session"));
+        confirmBtn.setAttribute("aria-label", "Confirm delete " + (s.title || "chat"));
         confirmBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           delSession(s.id);
@@ -612,26 +679,52 @@
         confirmWrap.appendChild(cancelBtn);
         row.appendChild(confirmWrap);
       } else {
+        const actions = document.createElement("div");
+        actions.className = "session-actions";
+
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "session-rename";
+        renameBtn.setAttribute("aria-label", "Rename chat " + (s.title || "Untitled chat"));
+        renameBtn.innerHTML =
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+          '<path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
+          "</svg>";
+        renameBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          st.confirmDeleteId = null;
+          st.editingSessionId = s.id;
+          renderSessions();
+        });
+
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "session-delete";
-        delBtn.setAttribute("aria-label", "Delete session " + (s.title || "Untitled research"));
+        delBtn.setAttribute("aria-label", "Delete chat " + (s.title || "Untitled chat"));
         delBtn.innerHTML =
-          '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
           '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
           "</svg>";
         delBtn.addEventListener("click", (e) => {
           e.stopPropagation();
+          st.editingSessionId = null;
           st.confirmDeleteId = s.id;
           renderSessions();
         });
-        row.appendChild(delBtn);
+
+        actions.appendChild(renameBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(actions);
       }
 
       frag.appendChild(row);
     }
 
     list.appendChild(frag);
+    if (renameInputToFocus) {
+      renameInputToFocus.focus();
+      renameInputToFocus.select();
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -1435,8 +1528,26 @@
     live.activityLogEl.appendChild(step);
   }
 
+  const INITIAL_ACTIVITY_LABELS = [
+    "Mapping your question",
+    "Framing the research angle",
+    "Zeroing in on the signal",
+  ];
+
+  const SYNTHESIS_ACTIVITY_LABELS = [
+    "Triangulating findings",
+    "Distilling the signal",
+    "Connecting the dots",
+    "Weighing the evidence",
+  ];
+
+  let activityTurnCounter = 0;
+
   function createLiveAiBubble() {
     setWelcomeMode(false);
+    const initialLabel =
+      INITIAL_ACTIVITY_LABELS[activityTurnCounter % INITIAL_ACTIVITY_LABELS.length];
+    activityTurnCounter += 1;
 
     const wrapper = document.createElement("article");
     wrapper.className = "msg msg--ai msg--streaming";
@@ -1448,7 +1559,7 @@
       '<div class="research-activity" role="status">' +
       '<div class="research-activity__current">' +
       orbitalLoaderMarkup() +
-      '<span class="research-activity__label">Reviewing your question</span>' +
+      '<span class="research-activity__label">' + esc(initialLabel) + "</span>" +
       "</div>" +
       '<div class="research-activity__log" hidden></div>' +
       "</div>" +
@@ -1465,6 +1576,7 @@
       activityLabelEl: wrapper.querySelector(".research-activity__label"),
       activityLogEl: wrapper.querySelector(".research-activity__log"),
       activeStepLabel: "",
+      synthStep: 0,
     };
   }
 
@@ -1508,7 +1620,11 @@
           appendCompletedStep(live, live.activeStepLabel);
           live.activeStepLabel = "";
         }
-        setActivityLabel(live, "Synthesizing findings");
+        setActivityLabel(
+          live,
+          SYNTHESIS_ACTIVITY_LABELS[live.synthStep % SYNTHESIS_ACTIVITY_LABELS.length]
+        );
+        live.synthStep = (live.synthStep || 0) + 1;
         if (isNearBottom()) scrollDown(false);
         break;
 
@@ -1630,17 +1746,10 @@
   }
 
   function formatSessionMeta(s) {
-    const parts = [];
-    if (typeof s.message_count === "number" && s.message_count > 0) {
-      parts.push(s.message_count + (s.message_count === 1 ? " msg" : " msgs"));
-    }
-    if (s.created_at) {
-      const d = new Date(s.created_at);
-      if (!Number.isNaN(d.getTime())) {
-        parts.push(d.toLocaleDateString([], { month: "short", day: "numeric" }));
-      }
-    }
-    return parts.join(" · ");
+    if (!s.created_at) return "";
+    const d = new Date(s.created_at);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
   }
 
   /* ------------------------------------------------------------------ */

@@ -314,8 +314,10 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             )
             page.reload(wait_until="networkidle")
             page.wait_for_function(
-                "() => (document.querySelector('#session-list')?.textContent || '').includes('No research sessions yet.')"
+                "() => (document.querySelector('#session-list')?.textContent || '').includes('No chats yet.')"
             )
+            assert (page.locator(".sidebar__section-title").text_content() or "").strip() == "Chats"
+            assert page.locator("#session-count").count() == 0
             assert "Dangote Cement" not in (page.locator("#session-list").text_content() or "")
             assert state.session_api_hits == 0
 
@@ -412,6 +414,21 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             assert len(last_req["history"]) == 2
             assert last_req["history"][0]["role"] == "user"
             assert last_req["history"][1]["role"] == "assistant"
+
+            # 6b. Sidebar omits message counts and supports inline chat rename persisted across reload
+            page.click("#btn-menu")
+            sidebar_text = page.locator("#session-list").inner_text()
+            assert "msg" not in sidebar_text.lower()
+            page.locator(".session-rename").first.click()
+            rename_input = page.locator(".session-rename-input")
+            rename_input.fill("NGX Banking Watchlist")
+            rename_input.press("Enter")
+            page.wait_for_function(
+                "() => (document.querySelector('#session-list')?.textContent || '').includes('NGX Banking Watchlist')"
+            )
+            assert (page.locator("#thread-title").text_content() or "").strip() == "NGX Banking Watchlist"
+            page.reload(wait_until="networkidle")
+            assert (page.locator("#thread-title").text_content() or "").strip() == "NGX Banking Watchlist"
 
             # 7. Prevent duplicate empty chats: New chat creates 1 empty chat, repeated clicks reuse it
             page.click("#btn-menu")

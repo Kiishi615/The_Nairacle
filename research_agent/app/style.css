@@ -560,13 +560,6 @@ a {
   color: var(--text-muted);
 }
 
-.sidebar__count {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
 .sidebar__recent-list {
   display: flex;
   flex-direction: column;
@@ -641,10 +634,19 @@ a {
   color: var(--text-muted);
 }
 
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding-right: 2px;
+}
+
+.session-rename,
 .session-delete {
   flex-shrink: 0;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 34px;
+  min-height: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -653,8 +655,36 @@ a {
   transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
 }
 
+.session-rename:active,
 .session-delete:active {
   transform: scale(0.95);
+}
+
+.session-rename-form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+.session-rename-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-chip);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  outline: none;
+}
+
+.session-rename-input:focus {
+  border-color: var(--accent);
 }
 
 .session-confirm {
@@ -665,14 +695,20 @@ a {
 }
 
 .session-confirm__btn {
-  min-height: 36px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
   font-size: 0.75rem;
   font-weight: 500;
   border: 1px solid var(--glass-border-strong);
   background: var(--glass-chip);
   color: var(--text-primary);
+}
+
+.session-confirm__btn--save {
+  background: var(--accent-soft, var(--glass-active));
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .session-confirm__btn--danger {
@@ -1630,6 +1666,11 @@ a.source-chip--link:focus-visible {
     color: var(--text-primary);
   }
 
+  .session-rename:hover {
+    background: var(--glass-hover);
+    color: var(--text-primary);
+  }
+
   .session-delete:hover {
     background: var(--bg-danger);
     color: var(--text-danger);
@@ -1702,6 +1743,7 @@ a.source-chip--link:focus-visible {
   .btn-new-chat,
   .session-row,
   .session-item,
+  .session-rename,
   .session-delete,
   .prompt-chip,
   .msg__action-btn,
