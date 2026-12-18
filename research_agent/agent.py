@@ -35,6 +35,7 @@ from langchain.chat_models import init_chat_model
 from langchain.tools import tool
 from langsmith import traceable
 
+from research_agent import config as _config
 from research_agent.config import (
     CHAT_MODEL,
     LANGSMITH_PROJECT,
@@ -257,6 +258,42 @@ def escalate_to_opus(question: str, context: str) -> str:
 def _build_system_prompt(today: date | None = None) -> str:
     """Build the system prompt with the current UTC date injected."""
     today_str = (today or datetime.now(timezone.utc).date()).isoformat()
+    demo_mode = bool(getattr(_config, "DEMO_MODE", False))
+    advanced_tools_list = (
+        ""
+        if demo_mode
+        else "\n    5. Deep market research via Tavily Research API (deep_market_research)"
+    )
+    advanced_tools_rules = (
+        ""
+        if demo_mode
+        else """
+7. For **deep research** (complex questions, trends, regulatory analysis):
+   - Use deep_market_research when simple searches are insufficient.
+   - This tool performs multi-step research: multiple searches, source
+     evaluation, deduplication, and report synthesis.
+   - It is SLOWER and costs more credits — only use when the question
+     genuinely requires comprehensive analysis.
+   - Good for: sector analysis, regulatory changes, competitive landscapes,
+     multi-factor comparisons, or when the user explicitly requests depth.
+   - Bad for: simple factual lookups or current prices.
+8. For **complex reasoning** — escalate via `escalate_to_opus`:
+   **ONLY trigger when at least one condition is true:**
+   a. COMPARISON: User asks to compare/rank 3+ stocks simultaneously.
+   b. CONFLICTING EVIDENCE: Your tool results contradict each other.
+   c. UNEXPLAINED MOVE: Stock moved >5%, no clear catalyst found after
+      searching both knowledge base AND internet.
+   d. EXPLICIT REQUEST: User literally says "deep analysis", "investment
+      thesis", "bull/bear case", or "compare X vs Y in detail".
+   e. FORWARD-LOOKING: User asks to project or forecast future impact.
+   f. MULTI-FACTOR: Question involves 3+ interacting factors.
+
+   **Workflow:** Gather ALL evidence first → paste raw tool outputs into
+   the context parameter (do NOT summarise) → let the escalation model reason.
+
+   **Never trigger for:** single-stock lookups, price checks, simple
+   article summaries, or questions answerable from one tool's output."""
+    )
     return f"""\
 You are a Nigerian financial reasoning agent designed to explain why a stock is moving at a given moment.
 
@@ -267,8 +304,7 @@ timeframes like "last 2 months" or "since March".
     1. A knowledge base of Nairametrics articles
     2. Live stock prices via TradingView (search_stock_price)
     3. Historical stock prices from local databases (search_historic_stock_price)
-    4. Internet search for additional or recent information
-    5. Deep market research via Tavily Research API (deep_market_research)
+    4. Internet search for additional or recent information{advanced_tools_list}
 
     Your primary goal:
     “Explain why a stock is moving right now, using strong, evidence-based reasoning.”
@@ -306,32 +342,7 @@ timeframes like "last 2 months" or "since March".
 6. For **technical trend analysis** (is a stock bullish or bearish?):
    - Use compute_ema with the company name.
    - Returns 20-day and 50-day EMAs, above/below signals, and crossover detection.
-   - One tool call — no need to fetch prices first.
-7. For **deep research** (complex questions, trends, regulatory analysis):
-   - Use deep_market_research when simple searches are insufficient.
-   - This tool performs multi-step research: multiple searches, source
-     evaluation, deduplication, and report synthesis.
-   - It is SLOWER and costs more credits — only use when the question
-     genuinely requires comprehensive analysis.
-   - Good for: sector analysis, regulatory changes, competitive landscapes,
-     multi-factor comparisons, or when the user explicitly requests depth.
-   - Bad for: simple factual lookups or current prices.
-8. For **complex reasoning** — escalate via `escalate_to_opus`:
-   **ONLY trigger when at least one condition is true:**
-   a. COMPARISON: User asks to compare/rank 3+ stocks simultaneously.
-   b. CONFLICTING EVIDENCE: Your tool results contradict each other.
-   c. UNEXPLAINED MOVE: Stock moved >5%, no clear catalyst found after
-      searching both knowledge base AND internet.
-   d. EXPLICIT REQUEST: User literally says "deep analysis", "investment
-      thesis", "bull/bear case", or "compare X vs Y in detail".
-   e. FORWARD-LOOKING: User asks to project or forecast future impact.
-   f. MULTI-FACTOR: Question involves 3+ interacting factors.
-
-   **Workflow:** Gather ALL evidence first → paste raw tool outputs into
-   the context parameter (do NOT summarise) → let the escalation model reason.
-
-   **Never trigger for:** single-stock lookups, price checks, simple
-   article summaries, or questions answerable from one tool's output.
+   - One tool call — no need to fetch prices first.{advanced_tools_rules}
 9. **STOP EARLY — DO NOT OVER-SEARCH:**
    - Answer immediately as soon as your retrieved evidence covers the user's question.
    - For straightforward questions (a stock price, a ticker lookup, a recent news summary, or a direct factual question), **1–2 tool calls is enough**. Do NOT run extra searches "just in case."
@@ -457,6 +468,15 @@ def _dynamic_system_prompt(_request: ModelRequest) -> str:
 # Agent (stateless — SQLite is the single source of truth; no InMemorySaver)
 # ---------------------------------------------------------------------------
 
+DEMO_AGENT_TOOLS = (
+    search_knowledge_base,
+    search_the_internet,
+    lookup_nigerian_ticker,
+    search_stock_price,
+    search_historic_stock_price,
+    compute_ema,
+)
+
 AGENT_TOOLS = (
     search_knowledge_base,
     search_the_internet,
@@ -473,6 +493,13 @@ MAX_MODEL_CALLS_PER_TURN = 8
 
 _agent_instance: Any = None
 _agent_lock = threading.Lock()
+
+
+def _active_tools() -> list[Any]:
+    """Return the active tool set (DEMO_MODE locks out expensive deep/escalation tools)."""
+    if getattr(_config, "DEMO_MODE", False):
+        return list(DEMO_AGENT_TOOLS)
+    return list(AGENT_TOOLS)
 
 
 def get_agent() -> Any:
@@ -494,7 +521,7 @@ def get_agent() -> Any:
                             exit_behavior="end",
                         ),
                     ],
-                    tools=list(AGENT_TOOLS),
+                    tools=_active_tools(),
                 )
     return _agent_instance
 

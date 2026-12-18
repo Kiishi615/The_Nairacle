@@ -7,16 +7,20 @@ history, switch sessions, etc.
 """
 
 import asyncio
+from collections import defaultdict, deque
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
+from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from research_agent import config as _config
 from research_agent.auth import verify_telegram_auth
 from research_agent.sessions.manager import SessionManager
 
@@ -216,6 +220,91 @@ class MessageRequest(BaseModel):
         if isinstance(v, str):
             return v.strip()
         return v
+
+
+class HistoryItem(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=16000)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_item(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
+
+class StatelessChatRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=16000)
+    history: list[HistoryItem] = Field(default_factory=list, max_length=20)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_content(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
+
+# ---------------------------------------------------------------------------
+# In-memory sliding-window rate limiter (protects free demo quota)
+# ---------------------------------------------------------------------------
+
+_RATE_WINDOW_SECONDS = 3600.0
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _client_rate_key(request: Request) -> str:
+    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    if forwarded:
+        return f"ip:{forwarded}"
+    anon = request.headers.get("X-Anonymous-User-Id", "").strip()
+    if anon:
+        return f"anon:{anon}"
+    host = request.client.host if request.client else "unknown"
+    return f"ip:{host}"
+
+
+def _enforce_demo_rate_limit(request: Request) -> None:
+    if not getattr(_config, "DEMO_MODE", False):
+        return
+    limit = int(getattr(_config, "DEMO_RATE_LIMIT_PER_HOUR", 30))
+    if limit <= 0:
+        return
+    now = time.monotonic()
+    key = _client_rate_key(request)
+    bucket = _rate_buckets[key]
+    cutoff = now - _RATE_WINDOW_SECONDS
+    while bucket and bucket[0] <= cutoff:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Hourly demo limit reached. Please try again later.",
+        )
+    bucket.append(now)
+
+
+async def _build_stateless_messages(
+    user_content: str,
+    history: list[HistoryItem],
+) -> list[dict[str, str]]:
+    """Build agent message list from browser-cached conversation history (zero DB I/O)."""
+    from research_agent.reformulator import reformulate
+
+    window_size = int(getattr(_config, "CONTEXT_WINDOW_SIZE", 8))
+    recent = [{"role": m.role, "content": m.content} for m in history[-window_size:]]
+
+    if recent:
+        try:
+            refined_query = await asyncio.to_thread(reformulate, user_content, recent, "")
+        except Exception as exc:
+            logger.warning("Stateless reformulation failed: %s — using raw message", exc)
+            refined_query = user_content
+    else:
+        refined_query = user_content
+
+    return [*recent, {"role": "user", "content": refined_query}]
 
 
 # ---------------------------------------------------------------------------
@@ -546,6 +635,120 @@ async def rename_session(session_id: str, body: RenameRequest,
     await _verify_session_ownership(session_id, user_id)
     await sm.rename_session(session_id, body.title)
     return {"ok": True}
+
+
+@router.post("/chat")
+async def stateless_chat(body: StatelessChatRequest, request: Request):
+    """Stateless non-streaming research endpoint backed by browser-cached history (zero DB writes)."""
+    from research_agent.agent import agent
+
+    _enforce_demo_rate_limit(request)
+    messages_for_agent = await _build_stateless_messages(body.content, body.history)
+
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(agent.invoke, {"messages": messages_for_agent}),
+            timeout=_AGENT_TIMEOUT,
+        )
+        reply = extract_message_text(result["messages"][-1].content)
+    except asyncio.TimeoutError:
+        logger.error("Stateless agent timed out after %ds", _AGENT_TIMEOUT)
+        reply = "The research took too long. Try a more specific question."
+    except Exception as e:
+        logger.error("Stateless agent error: %s", e, exc_info=True)
+        reply = "I encountered an error while researching. Please try again."
+
+    return {
+        "message": {
+            "role": "assistant",
+            "content": reply,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "sources": [],
+        }
+    }
+
+
+@router.post("/chat/stream")
+async def stateless_chat_stream(body: StatelessChatRequest, request: Request):
+    """Stateless SSE research endpoint backed by browser-cached history (zero DB writes)."""
+    from research_agent.agent import agent
+
+    _enforce_demo_rate_limit(request)
+    messages_for_agent = await _build_stateless_messages(body.content, body.history)
+
+    async def sse_generator():
+        full_response = ""
+        collected_sources: list[dict[str, str]] = []
+
+        try:
+            async with asyncio.timeout(_AGENT_TIMEOUT):
+                async for event in agent.astream_events(
+                    {"messages": messages_for_agent},
+                    version="v2",
+                ):
+                    kind = event.get("event", "")
+                    meta = event.get("metadata", {})
+
+                    if kind == "on_chat_model_stream":
+                        chunk = event.get("data", {}).get("chunk")
+                        if chunk and hasattr(chunk, "content") and chunk.content:
+                            node = meta.get("langgraph_node", "")
+                            if node in ("model", "agent"):
+                                text = extract_message_text(chunk.content)
+                                if text:
+                                    full_response += text
+                                    yield _sse_event("token", {"content": text})
+
+                    elif kind == "on_tool_start":
+                        tool_name = event.get("name", "unknown")
+                        tool_input = event.get("data", {}).get("input")
+                        label = _describe_tool_start(tool_name, tool_input)
+                        yield _sse_event("tool_start", {
+                            "tool": tool_name,
+                            "label": label,
+                        })
+
+                    elif kind == "on_tool_end":
+                        tool_name = event.get("name", "unknown")
+                        tool_output = event.get("data", {}).get("output")
+                        sources = _extract_tool_sources(tool_name, tool_output)
+                        _merge_sources(collected_sources, sources)
+                        yield _sse_event("tool_end", {
+                            "tool": tool_name,
+                            "sources": sources,
+                        })
+
+        except asyncio.TimeoutError:
+            logger.error("Stateless stream timed out after %ds", _AGENT_TIMEOUT)
+            yield _sse_event("error", {
+                "message": "The research took too long. Try a more specific question."
+            })
+            full_response = full_response or "The research took too long. Try a more specific question."
+
+        except Exception as e:
+            logger.error("Stateless stream error: %s", e, exc_info=True)
+            yield _sse_event("error", {
+                "message": "I encountered an error while researching. Please try again."
+            })
+            full_response = full_response or "I encountered an error while researching. Please try again."
+
+        if not full_response:
+            full_response = "I wasn't able to generate a response. Please try again."
+
+        yield _sse_event("done", {
+            "content": full_response,
+            "sources": collected_sources,
+        })
+
+    return StreamingResponse(
+        sse_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.delete("/sessions/{session_id}")

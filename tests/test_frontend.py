@@ -167,12 +167,9 @@ def test_js_has_no_demo_fabrication_and_valid_syntax():
 
 class _MockState:
     def __init__(self) -> None:
-        self.sessions: list[dict] = []
-        self.messages: dict[str, list[dict]] = {}
-        self.fail_sessions_once = False
-        self.stream_mode = "ok"  # "ok" | "sse_error"
-        self.deleted_ids: list[str] = []
-        self.switched_ids: list[str] = []
+        self.stream_mode = "ok"  # "ok" | "sse_error" | "rate_limit"
+        self.chat_requests: list[dict] = []
+        self.session_api_hits = 0
 
 
 def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
@@ -192,18 +189,9 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
             parsed = urlparse(self.path)
             path = parsed.path
 
-            if path == "/api/sessions":
-                if state.fail_sessions_once:
-                    state.fail_sessions_once = False
-                    self._send_json(500, {"detail": "Database temporarily unavailable"})
-                    return
-                self._send_json(200, {"sessions": state.sessions})
-                return
-
-            m = re.match(r"^/api/sessions/([^/]+)/messages$", path)
-            if m:
-                sid = m.group(1)
-                self._send_json(200, {"messages": state.messages.get(sid, [])})
+            if path.startswith("/api/sessions"):
+                state.session_api_hits += 1
+                self._send_json(500, {"detail": "Browser-cached UI must not call /api/sessions"})
                 return
 
             # Serve static app files under /app/
@@ -235,38 +223,17 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
             body = self.rfile.read(length) if length else b"{}"
             payload = json.loads(body.decode("utf-8") or "{}")
 
-            if path == "/api/sessions":
-                sid = f"sess-{len(state.sessions) + 1}"
-                sess = {
-                    "id": sid,
-                    "title": "New research",
-                    "created_at": "2026-12-17T10:00:00Z",
-                    "message_count": 0,
-                }
-                state.sessions.insert(0, sess)
-                state.messages[sid] = []
-                self._send_json(201, sess)
+            if path.startswith("/api/sessions"):
+                state.session_api_hits += 1
+                self._send_json(500, {"detail": "Browser-cached UI must not call /api/sessions"})
                 return
 
-            m_sw = re.match(r"^/api/sessions/([^/]+)/switch$", path)
-            if m_sw:
-                state.switched_ids.append(m_sw.group(1))
-                self._send_json(200, {"ok": True})
-                return
-
-            m_stream = re.match(r"^/api/sessions/([^/]+)/messages/stream$", path)
-            if m_stream:
-                sid = m_stream.group(1)
-                if not any(s["id"] == sid for s in state.sessions):
-                    self._send_json(404, {"detail": "Session not found"})
+            if path == "/api/chat/stream":
+                state.chat_requests.append(payload)
+                if state.stream_mode == "rate_limit":
+                    self._send_json(429, {"detail": "Hourly demo limit reached. Please try again later."})
                     return
-                prompt = payload.get("content", "")
-                state.messages.setdefault(sid, []).append(
-                    {"role": "user", "content": prompt, "created_at": "2026-12-17T10:01:00Z"}
-                )
-                for s in state.sessions:
-                    if s["id"] == sid:
-                        s["message_count"] = len(state.messages[sid])
+
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
@@ -282,10 +249,10 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
                 # Intentionally split event: and data: across separate writes to verify F6 fix
                 chunks = [
                     b'event: tool_start\n',
-                    b'data: {"tool":"search_knowledge_base","label":"Searching knowledge base"}\n\n',
+                    b'data: {"tool":"search_knowledge_base","label":"Searching Nairametrics archive for \\"NGX gainers\\""}\n\n',
                     b'event: tool_end\ndata: {"tool":"search_knowledge_base","sources":[{"label":"Knowledge base"}]}\n\n',
                     b'event: tool_start\n',
-                    b'data: {"tool":"search_the_internet","label":"Searching the internet"}\n\n',
+                    b'data: {"tool":"search_the_internet","label":"Searching the web for \\"NGX gainers\\""}\n\n',
                     b'event: tool_end\ndata: {"tool":"search_the_internet","sources":[{"label":"businessday.ng","url":"https://businessday.ng/ngx","title":"NGX update"},{"label":"bad","url":"javascript:alert(1)"}]}\n\n',
                     b'event: token\n',
                     (
@@ -302,23 +269,10 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
                     time.sleep(0.01)
                 return
 
-            m_sync = re.match(r"^/api/sessions/([^/]+)/messages$", path)
-            if m_sync:
-                sid = m_sync.group(1)
-                if not any(s["id"] == sid for s in state.sessions):
-                    self._send_json(404, {"detail": "Session not found"})
-                    return
-
             self.send_error(404)
 
         def do_DELETE(self) -> None:
-            m = re.match(r"^/api/sessions/([^/]+)$", urlparse(self.path).path)
-            if m:
-                sid = m.group(1)
-                state.deleted_ids.append(sid)
-                state.sessions = [s for s in state.sessions if s["id"] != sid]
-                self._send_json(200, {"deleted": sid})
-                return
+            state.session_api_hits += 1
             self.send_error(404)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -331,7 +285,6 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
 def test_playwright_frontend_workflows_security_and_responsive_layout():
     playwright = pytest.importorskip("playwright.sync_api")
     state = _MockState()
-    state.fail_sessions_once = True
     server, base_url = _start_mock_server(state)
 
     try:
@@ -349,17 +302,22 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             page_errors: list[str] = []
             page.on("pageerror", lambda err: page_errors.append(str(err)))
 
-            # 1. Honest error state + Retry (no silent demo fabrication)
+            # 1. Seed an expired (>7 days old) browser session and confirm it auto-prunes on boot
             page.goto(f"{base_url}/app/", wait_until="networkidle")
-            page.wait_for_selector("#error-banner:not([hidden])")
-            assert "Database temporarily unavailable" in page.locator("#error-banner-text").inner_text()
-            assert "Dangote Cement" not in (page.locator("#session-list").text_content() or "")
-
-            page.click("#btn-error-retry")
-            page.wait_for_selector("#error-banner", state="hidden")
+            page.evaluate(
+                """() => {
+                    const oldIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+                    localStorage.setItem('nairacle_sessions_v2', JSON.stringify({
+                        sessions: [{ id: 'expired-1', title: 'Expired thread', created_at: oldIso, updated_at: oldIso, messages: [] }]
+                    }));
+                }"""
+            )
+            page.reload(wait_until="networkidle")
             page.wait_for_function(
                 "() => (document.querySelector('#session-list')?.textContent || '').includes('No research sessions yet.')"
             )
+            assert "Dangote Cement" not in (page.locator("#session-list").text_content() or "")
+            assert state.session_api_hits == 0
 
             # 2. Mobile header never overlaps welcome & drawer accessibility works
             geom = page.evaluate(
@@ -439,56 +397,61 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             assert toggled_theme in ("dark", "light")
             assert page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
 
-            # 6. Prevent duplicate empty chats: New chat creates 1 empty chat, repeated clicks reuse it
-            before_count = len(state.sessions)
+            # 6. History survives full page reload in browser localStorage and sends follow-up context
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".msg--ai .msg__sources")
+            assert "NGX Snapshot" in page.locator("#messages").inner_text()
+            assert page.locator('.msg__sources a.source-chip--link[href="https://businessday.ng/ngx"]').count() == 1
+
+            state.stream_mode = "ok"
+            page.fill("#msg-input", "Follow up on DANGCEM")
+            page.click("#btn-send")
+            page.wait_for_function("() => document.querySelectorAll('#messages .msg--user').length === 2")
+            last_req = state.chat_requests[-1]
+            assert last_req["content"] == "Follow up on DANGCEM"
+            assert len(last_req["history"]) == 2
+            assert last_req["history"][0]["role"] == "user"
+            assert last_req["history"][1]["role"] == "assistant"
+
+            # 7. Prevent duplicate empty chats: New chat creates 1 empty chat, repeated clicks reuse it
             page.click("#btn-menu")
             page.click("#btn-new-chat")
             page.wait_for_function(
-                f"() => document.querySelectorAll('#session-list .session-item').length === {before_count + 1}"
+                "() => document.querySelectorAll('#session-list .session-item').length === 2"
             )
-            created_empty_id = state.sessions[0]["id"]
 
             # Clicking New chat again while already in an empty chat must NOT create another
             page.click("#btn-menu")
             page.click("#btn-new-chat")
-            page.wait_for_timeout(150)
-            assert len(state.sessions) == before_count + 1
+            page.wait_for_timeout(100)
+            assert page.locator("#session-list .session-item").count() == 2
 
-            # Switching back to populated chat then clicking New chat must switch to the existing empty chat
+            # Switching back to populated chat then clicking New chat reuses the existing empty chat
             page.click("#btn-menu")
             page.locator("#session-list .session-item").nth(1).click()
             page.wait_for_selector("#messages .msg--user")
             page.click("#btn-menu")
             page.click("#btn-new-chat")
-            page.wait_for_timeout(150)
-            assert len(state.sessions) == before_count + 1
-            assert created_empty_id in state.switched_ids
+            page.wait_for_timeout(100)
+            assert page.locator("#session-list .session-item").count() == 2
 
-            # 7. Session delete flow wired cleanly
-            sessions_before_delete = len(state.sessions)
+            # 8. Session delete flow removes from browser storage cleanly
             page.click("#btn-menu")
             page.locator(".session-delete").first.click()
             page.locator(".session-confirm__btn--danger").click()
             page.wait_for_function(
-                f"() => document.querySelectorAll('#session-list .session-item').length === {sessions_before_delete - 1}"
+                "() => document.querySelectorAll('#session-list .session-item').length === 1"
             )
-            assert len(state.deleted_ids) == 1
 
-            # 8. Ephemeral server restart recovery: stale activeId 404 auto-creates a new session and succeeds
+            # 9. Rate-limit 429 displays clean message without looping (sidebar still open from step 8)
+            state.stream_mode = "rate_limit"
             page.click("#btn-new-chat")
-            page.wait_for_timeout(150)
-            state.sessions.clear()
-            state.messages.clear()
-            state.stream_mode = "ok"
-            page.fill("#msg-input", "After server restart query")
+            page.fill("#msg-input", "Rate limited query")
             page.click("#btn-send")
-            page.wait_for_function(
-                "() => Array.from(document.querySelectorAll('#messages .msg--ai')).some(el => el.textContent.includes('NGX Snapshot'))",
-                timeout=5000,
-            )
-            assert len(state.sessions) == 1
-            assert not page.locator(".msg__bubble--error", has_text="Session not found").count()
+            page.wait_for_selector(".msg__bubble--error")
+            assert "Hourly demo limit reached" in page.locator(".msg__bubble--error").inner_text()
 
+            assert state.session_api_hits == 0
             assert page_errors == []
             browser.close()
     finally:

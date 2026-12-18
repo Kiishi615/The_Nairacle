@@ -259,6 +259,12 @@ ALLOWED_ORIGINS: list[str] = [
 ]
 
 # ---------------------------------------------------------------------------
+# Demo mode & rate limiting (keeps public demo on free Flash-Lite tier)
+# ---------------------------------------------------------------------------
+DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").strip().lower() in ("true", "1", "yes")
+DEMO_RATE_LIMIT_PER_HOUR: int = int(os.getenv("DEMO_RATE_LIMIT_PER_HOUR", "30"))
+
+# ---------------------------------------------------------------------------
 # LangSmith (read-only exports for agent.py)
 # ---------------------------------------------------------------------------
 LANGSMITH_TRACING_ENABLED = os.environ.get("LANGCHAIN_TRACING_V2", "false").lower() == "true"

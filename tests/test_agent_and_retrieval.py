@@ -110,6 +110,27 @@ def test_agent_excludes_telegram_tool_and_inmemory_checkpointer(monkeypatch: pyt
         monkeypatch.setattr(agent_mod, "_agent_instance", None)
 
 
+def test_demo_mode_locks_out_expensive_tools_and_prompt_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", True)
+    demo_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" not in demo_names
+    assert "deep_market_research" not in demo_names
+    assert "search_knowledge_base" in demo_names
+    assert "search_the_internet" in demo_names
+    demo_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" not in demo_prompt
+    assert "deep_market_research" not in demo_prompt
+
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", False)
+    full_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" in full_names
+    assert "deep_market_research" in full_names
+    full_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" in full_prompt
+
+
 def test_agent_enforces_per_turn_tool_call_limit_and_stop_early_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -158,6 +179,27 @@ def test_agent_enforces_per_turn_tool_call_limit_and_stop_early_prompt(
         assert result["messages"][-1].content == "Final answer after hitting tool budget."
     finally:
         monkeypatch.setattr(agent_mod, "_agent_instance", None)
+
+
+def test_demo_mode_locks_out_expensive_tools_and_prompt_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", True)
+    demo_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" not in demo_names
+    assert "deep_market_research" not in demo_names
+    assert "search_knowledge_base" in demo_names
+    assert "search_the_internet" in demo_names
+    demo_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" not in demo_prompt
+    assert "deep_market_research" not in demo_prompt
+
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", False)
+    full_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" in full_names
+    assert "deep_market_research" in full_names
+    full_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" in full_prompt
 
 
 def test_escalate_to_opus_description_matches_configured_model() -> None:
@@ -549,6 +591,27 @@ def test_dynamic_system_prompt_updates_utc_date_without_reimport(
         monkeypatch.setattr(agent_mod, "_agent_instance", None)
 
 
+def test_demo_mode_locks_out_expensive_tools_and_prompt_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", True)
+    demo_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" not in demo_names
+    assert "deep_market_research" not in demo_names
+    assert "search_knowledge_base" in demo_names
+    assert "search_the_internet" in demo_names
+    demo_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" not in demo_prompt
+    assert "deep_market_research" not in demo_prompt
+
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", False)
+    full_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" in full_names
+    assert "deep_market_research" in full_names
+    full_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" in full_prompt
+
+
 # ---------------------------------------------------------------------------
 # 8. Reranker Fallback & Reformulator Empty-Context Bypass
 # ---------------------------------------------------------------------------
@@ -601,3 +664,23 @@ def test_reformulate_empty_context_bypasses_llm(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(reformulator_mod, "_get_reformulation_chain", _should_not_init)
 
     assert reformulator_mod.reformulate("What is GTCO's price?", [], "") == "What is GTCO's price?"
+
+def test_demo_mode_locks_out_expensive_tools_and_prompt_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", True)
+    demo_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" not in demo_names
+    assert "deep_market_research" not in demo_names
+    assert "search_knowledge_base" in demo_names
+    assert "search_the_internet" in demo_names
+    demo_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" not in demo_prompt
+    assert "deep_market_research" not in demo_prompt
+
+    monkeypatch.setattr(agent_mod._config, "DEMO_MODE", False)
+    full_names = {t.name for t in agent_mod._active_tools()}
+    assert "escalate_to_opus" in full_names
+    assert "deep_market_research" in full_names
+    full_prompt = agent_mod._build_system_prompt()
+    assert "escalate_to_opus" in full_prompt

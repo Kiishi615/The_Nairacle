@@ -618,3 +618,72 @@ def test_stream_message_emits_and_persists_knowledge_base_and_web_sources(
         "businessday.ng",
         "reuters.com",
     ]
+
+
+def test_stateless_chat_stream_passes_history_skips_db_and_enforces_rate_limit(
+    isolated_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_payloads: list[dict] = []
+
+    class _FakeStatelessAgent:
+        async def astream_events(self, payload: dict, **kwargs):
+            recorded_payloads.append(payload)
+            yield {
+                "event": "on_tool_start",
+                "name": "search_knowledge_base",
+                "metadata": {},
+                "data": {"input": {"query": "GTCO dividends"}},
+            }
+            yield {
+                "event": "on_tool_end",
+                "name": "search_knowledge_base",
+                "metadata": {},
+                "data": {"output": SimpleNamespace(content="GTCO declared interim dividend.")},
+            }
+            yield {
+                "event": "on_chat_model_stream",
+                "metadata": {"langgraph_node": "model"},
+                "data": {"chunk": SimpleNamespace(content="GTCO declared an interim dividend.")},
+            }
+
+    monkeypatch.setattr(sys.modules["research_agent.agent"], "agent", _FakeStatelessAgent())
+    monkeypatch.setattr(config_mod, "DEMO_MODE", True)
+    monkeypatch.setattr(config_mod, "DEMO_RATE_LIMIT_PER_HOUR", 2)
+    api_mod._rate_buckets.clear()
+
+    headers = {"X-Anonymous-User-Id": "browser-uuid-stateless-1"}
+    r1 = isolated_app.post(
+        "/api/chat/stream",
+        headers=headers,
+        json={
+            "content": "What about their dividends?",
+            "history": [
+                {"role": "user", "content": "Tell me about GTCO"},
+                {"role": "assistant", "content": "GTCO is a Tier-1 Nigerian bank."},
+            ],
+        },
+    )
+    assert r1.status_code == 200
+    events = _parse_sse(r1.text)
+    assert events[-1] == (
+        "done",
+        {
+            "content": "GTCO declared an interim dividend.",
+            "sources": [{"label": "Knowledge base"}],
+        },
+    )
+    assert recorded_payloads[0]["messages"] == [
+        {"role": "user", "content": "Tell me about GTCO"},
+        {"role": "assistant", "content": "GTCO is a Tier-1 Nigerian bank."},
+        {"role": "user", "content": "What about their dividends?"},
+    ]
+
+    # Zero sessions/messages should be written to server DB
+    assert isolated_app.get("/api/sessions", headers=headers).json()["sessions"] == []
+
+    # 2nd request succeeds, 3rd hits 429 rate limit
+    r2 = isolated_app.post("/api/chat/stream", headers=headers, json={"content": "Second query"})
+    assert r2.status_code == 200
+    r3 = isolated_app.post("/api/chat/stream", headers=headers, json={"content": "Third query"})
+    assert r3.status_code == 429
+    api_mod._rate_buckets.clear()

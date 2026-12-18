@@ -12,6 +12,10 @@
   const THEME_KEY = "nairacle_theme_v1";
   const DRAFT_KEY = "nairacle_draft_v1";
   const ANON_KEY = "anon_user_id";
+  const SESSIONS_KEY = "nairacle_sessions_v2";
+  const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const MAX_LOCAL_SESSIONS = 25;
+  const MAX_HISTORY_TURNS = 8;
 
   const TG = !!(window.Telegram && window.Telegram.WebApp);
   const tg = TG ? window.Telegram.WebApp : null;
@@ -329,48 +333,107 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Sessions                                                           */
+  /* Browser-Cached Sessions (localStorage · 7-day auto-expiry · private) */
   /* ------------------------------------------------------------------ */
+  function loadCachedSessions() {
+    const raw = readStorage(SESSIONS_KEY);
+    if (!raw) return [];
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (_) {
+      return [];
+    }
+    const list = Array.isArray(parsed && parsed.sessions)
+      ? parsed.sessions
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+    const now = Date.now();
+    const fresh = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object" || !item.id) continue;
+      const ts = Date.parse(item.updated_at || item.created_at || "");
+      if (!Number.isNaN(ts) && now - ts > SESSION_TTL_MS) continue;
+      const msgs = Array.isArray(item.messages)
+        ? item.messages.filter((m) => m && !m.isError && m.role && m.content)
+        : [];
+      fresh.push({
+        id: String(item.id),
+        title: String(item.title || "New chat"),
+        created_at: item.created_at || new Date(now).toISOString(),
+        updated_at: item.updated_at || item.created_at || new Date(now).toISOString(),
+        message_count: msgs.length,
+        messages: msgs,
+      });
+    }
+    fresh.sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
+    const trimmed = fresh.slice(0, MAX_LOCAL_SESSIONS);
+    if (trimmed.length !== list.length) {
+      persistSessions(trimmed);
+    }
+    return trimmed;
+  }
+
+  function persistSessions(sessionsArg) {
+    const list = Array.isArray(sessionsArg) ? sessionsArg : st.sessions;
+    const clean = list.slice(0, MAX_LOCAL_SESSIONS).map((s) => {
+      const msgs = Array.isArray(s.messages)
+        ? s.messages
+            .filter(
+              (m) =>
+                m &&
+                !m.isError &&
+                !m.failed &&
+                !m.pending &&
+                (m.role === "user" || m.role === "assistant") &&
+                m.content
+            )
+            .map((m) => ({
+              role: m.role,
+              content: String(m.content),
+              created_at: m.created_at || "",
+              sources: normalizeSources(m.sources),
+              stopped: !!m.stopped,
+            }))
+        : [];
+      return {
+        id: s.id,
+        title: s.title || "New chat",
+        created_at: s.created_at || new Date().toISOString(),
+        updated_at: s.updated_at || s.created_at || new Date().toISOString(),
+        message_count: msgs.length,
+        messages: msgs,
+      };
+    });
+    writeStorage(SESSIONS_KEY, JSON.stringify({ sessions: clean }));
+  }
+
+  function syncActiveSession(touchTimestamp) {
+    const sess = st.sessions.find((s) => s.id === st.activeId);
+    if (!sess) return;
+    sess.messages = st.messages.filter((m) => !m.isError && !m.failed && !m.pending);
+    sess.message_count = sess.messages.length;
+    if (touchTimestamp) {
+      sess.updated_at = new Date().toISOString();
+      st.sessions.sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
+    }
+    persistSessions();
+    renderSessions();
+    updateThreadTitle();
+  }
+
   function updateThreadTitle() {
     const active = st.sessions.find((s) => s.id === st.activeId);
     el.threadTitle.textContent = active && active.title ? active.title : "";
   }
 
-  async function loadSessions(opts) {
-    const quiet = !!(opts && opts.quiet);
-    if (!quiet && !st.sessions.length) {
-      el.sList.innerHTML = '<div class="sidebar__empty">Loading sessions...</div>';
-    }
-    const res = await api("/sessions");
-    if (!res.ok) {
-      if (!quiet) {
-        renderSessionError(res.error);
-        showError("Could not load sessions. " + res.error, () => loadSessions());
-      }
-      return false;
-    }
-    if (!quiet) clearError();
-    st.sessions = Array.isArray(res.data && res.data.sessions) ? res.data.sessions : [];
+  async function loadSessions() {
+    clearError();
+    st.sessions = loadCachedSessions();
     renderSessions();
     updateThreadTitle();
     return true;
-  }
-
-  function renderSessionError(reason) {
-    el.sCount.textContent = "";
-    el.sList.innerHTML = "";
-    const box = document.createElement("div");
-    box.className = "sidebar__error";
-    const msg = document.createElement("p");
-    msg.textContent = reason || "Could not load sessions.";
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "btn-inline";
-    retry.textContent = "Retry";
-    retry.addEventListener("click", () => loadSessions());
-    box.appendChild(msg);
-    box.appendChild(retry);
-    el.sList.appendChild(box);
   }
 
   function setWelcomeMode(isWelcome) {
@@ -381,36 +444,9 @@
   }
 
   async function loadMessages(id) {
-    const token = ++st.loadToken;
-    setWelcomeMode(false);
-    el.msgs.innerHTML = "";
-    el.chatLoading.hidden = false;
-
-    const res = await api("/sessions/" + encodeURIComponent(id) + "/messages");
-    if (token !== st.loadToken) return;
-    el.chatLoading.hidden = true;
-
-    if (!res.ok) {
-      if (res.status === 404) {
-        st.sessions = st.sessions.filter((s) => s.id !== id);
-        if (st.activeId === id) st.activeId = null;
-        st.messages = [];
-        renderSessions();
-        updateThreadTitle();
-        renderMessages();
-        loadSessions({ quiet: true });
-        return;
-      }
-      st.messages = [];
-      showError("Could not load messages for this session. " + res.error, () => loadMessages(id));
-      renderMessages();
-      return;
-    }
-
     clearError();
-    st.messages = Array.isArray(res.data && res.data.messages) ? res.data.messages : [];
     const sess = st.sessions.find((s) => s.id === id);
-    if (sess) sess.message_count = st.messages.length;
+    st.messages = sess && Array.isArray(sess.messages) ? sess.messages.slice() : [];
     renderMessages();
   }
 
@@ -436,7 +472,6 @@
         renderSessions();
         renderMessages();
         updateThreadTitle();
-        api("/sessions/" + encodeURIComponent(existingEmpty.id) + "/switch", { method: "POST" });
       } else {
         setWelcomeMode(true);
       }
@@ -448,26 +483,27 @@
     }
 
     abortActiveStream();
-    st.creatingSession = true;
-    try {
-      const res = await api("/sessions", { method: "POST" });
-      if (!res.ok || !res.data || !res.data.id) {
-        showError("Could not create a new chat. " + (res.error || ""), () => newSession());
-        return;
-      }
-      st.activeId = res.data.id;
-      st.messages = [];
-      st.confirmDeleteId = null;
-      await loadSessions({ quiet: true });
-      renderMessages();
-      updateThreadTitle();
-      if (!isDesktop()) closeSidebar();
-      el.input.focus();
-      haptic("medium");
-      announce("Started a new chat.");
-    } finally {
-      st.creatingSession = false;
-    }
+    const nowIso = new Date().toISOString();
+    const id = generateAnonId();
+    st.sessions.unshift({
+      id,
+      title: "New chat",
+      created_at: nowIso,
+      updated_at: nowIso,
+      message_count: 0,
+      messages: [],
+    });
+    st.activeId = id;
+    st.messages = [];
+    st.confirmDeleteId = null;
+    persistSessions();
+    renderSessions();
+    renderMessages();
+    updateThreadTitle();
+    if (!isDesktop()) closeSidebar();
+    el.input.focus();
+    haptic("medium");
+    announce("Started a new chat.");
   }
 
   async function switchTo(id) {
@@ -483,17 +519,10 @@
     updateThreadTitle();
     if (!isDesktop()) closeSidebar();
     haptic("light");
-
-    api("/sessions/" + encodeURIComponent(id) + "/switch", { method: "POST" });
     await loadMessages(id);
   }
 
   async function delSession(id) {
-    const res = await api("/sessions/" + encodeURIComponent(id), { method: "DELETE" });
-    if (!res.ok) {
-      showError("Could not delete session. " + res.error, () => delSession(id));
-      return;
-    }
     st.confirmDeleteId = null;
     st.sessions = st.sessions.filter((s) => s.id !== id);
     if (st.activeId === id) {
@@ -502,6 +531,7 @@
       st.messages = [];
       renderMessages();
     }
+    persistSessions();
     renderSessions();
     updateThreadTitle();
     haptic("medium");
@@ -1067,29 +1097,46 @@
     const wasEmptyThread = st.messages.length === 0;
 
     if (!st.activeId) {
-      setStreamingControls(true);
-      const created = await api("/sessions", { method: "POST" });
-      if (!created.ok || !created.data || !created.data.id) {
-        setStreamingControls(false);
-        showError("Could not start a session. " + (created.error || ""), () => send(txt));
-        return;
-      }
-      st.activeId = created.data.id;
+      const nowIso = new Date().toISOString();
+      const newId = generateAnonId();
+      st.activeId = newId;
       st.sessions.unshift({
-        id: created.data.id,
+        id: newId,
         title: txt.slice(0, 48),
-        created_at: created.data.created_at || new Date().toISOString(),
+        created_at: nowIso,
+        updated_at: nowIso,
         message_count: 0,
+        messages: [],
       });
-      renderSessions();
-      updateThreadTitle();
+    } else {
+      const curr = st.sessions.find((s) => s.id === st.activeId);
+      if (curr && (!curr.title || curr.title === "New chat" || curr.title === "Untitled")) {
+        curr.title = txt.slice(0, 48);
+      }
     }
 
-    let requestSessionId = st.activeId;
-    const userMsg = { role: "user", content: txt, created_at: new Date().toISOString() };
+    const requestSessionId = st.activeId;
+    const historyPayload = st.messages
+      .filter(
+        (m) =>
+          !m.isError &&
+          !m.failed &&
+          !m.pending &&
+          (m.role === "user" || m.role === "assistant") &&
+          m.content
+      )
+      .slice(-MAX_HISTORY_TURNS)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const userMsg = {
+      role: "user",
+      content: txt,
+      created_at: new Date().toISOString(),
+      pending: true,
+    };
     st.messages.push(userMsg);
-    const activeSess = st.sessions.find((s) => s.id === requestSessionId);
-    if (activeSess) activeSess.message_count = Math.max(1, (activeSess.message_count || 0) + 1);
+    renderSessions();
+    updateThreadTitle();
     if (isFromComposer) {
       el.input.value = "";
       writeStorage(DRAFT_KEY, "");
@@ -1170,68 +1217,49 @@
     }
 
     try {
-      let resp = await fetch(API + "/sessions/" + encodeURIComponent(requestSessionId) + "/messages/stream", {
+      const resp = await fetch(API + "/chat/stream", {
         method: "POST",
         headers: apiHeaders(),
-        body: JSON.stringify({ content: txt }),
+        body: JSON.stringify({ content: txt, history: historyPayload }),
         signal: ctrl.signal,
       });
 
-      /* Ephemeral host restarts wipe in-container SQLite; recover seamlessly into a new session */
-      if (resp.status === 404 && st.activeId === requestSessionId) {
-        const staleId = requestSessionId;
-        st.sessions = st.sessions.filter((s) => s.id !== staleId);
-        const recovered = await api("/sessions", { method: "POST", signal: ctrl.signal });
-        if (recovered.ok && recovered.data && recovered.data.id) {
-          requestSessionId = recovered.data.id;
-          st.activeId = requestSessionId;
-          st.sessions.unshift({
-            id: requestSessionId,
-            title: txt.slice(0, 48),
-            created_at: recovered.data.created_at || new Date().toISOString(),
-            message_count: 1,
-          });
-          renderSessions();
-          updateThreadTitle();
-          resp = await fetch(API + "/sessions/" + encodeURIComponent(requestSessionId) + "/messages/stream", {
-            method: "POST",
-            headers: apiHeaders(),
-            body: JSON.stringify({ content: txt }),
-            signal: ctrl.signal,
-          });
-        } else {
-          st.activeId = null;
-          renderSessions();
-          updateThreadTitle();
+      if (resp.status === 429) {
+        let detail = "Hourly demo limit reached. Please try again later.";
+        try {
+          const errJson = await resp.json();
+          if (errJson && errJson.detail) detail = errJson.detail;
+        } catch (_) {
+          /* Keep default rate-limit message */
         }
-      }
-
-      if (!resp.ok || !resp.body) {
+        streamError = detail;
+        streamOk = true;
+      } else if (!resp.ok || !resp.body) {
         throw new Error("stream-unavailable-" + resp.status);
-      }
+      } else {
+        streamOk = true;
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        const parseState = { eventType: "" };
 
-      streamOk = true;
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      const parseState = { eventType: "" };
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        for (const line of lines) {
-          processSSELine(line, parseState);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            processSSELine(line, parseState);
+          }
         }
-      }
 
-      /* Flush remaining bytes and final line without trailing newline */
-      buffer += decoder.decode();
-      if (buffer) {
-        for (const line of buffer.split("\n")) {
-          processSSELine(line, parseState);
+        /* Flush remaining bytes and final line without trailing newline */
+        buffer += decoder.decode();
+        if (buffer) {
+          for (const line of buffer.split("\n")) {
+            processSSELine(line, parseState);
+          }
         }
       }
     } catch (err) {
@@ -1240,9 +1268,9 @@
       } else if (!streamOk) {
         removeLiveAiBubble(live.wrapper);
         showTyping(true);
-        const fallback = await api("/sessions/" + encodeURIComponent(requestSessionId) + "/messages", {
+        const fallback = await api("/chat", {
           method: "POST",
-          body: JSON.stringify({ content: txt }),
+          body: JSON.stringify({ content: txt, history: historyPayload }),
           signal: ctrl.signal,
         });
         showTyping(false);
@@ -1254,16 +1282,13 @@
         }
 
         if (fallback.ok && fallback.data && fallback.data.message) {
+          delete userMsg.pending;
           st.messages.push(fallback.data.message);
           appendMessageEl(fallback.data.message);
-          if (wasEmptyThread) loadSessions({ quiet: true });
+          syncActiveSession(true);
         } else {
-          if (fallback.status === 404) {
-            st.sessions = st.sessions.filter((s) => s.id !== requestSessionId);
-            st.activeId = null;
-            renderSessions();
-            updateThreadTitle();
-          }
+          delete userMsg.pending;
+          userMsg.failed = true;
           const errMsg = {
             role: "assistant",
             content: fallback.error || "Could not reach Nairacle. Please try again.",
@@ -1304,6 +1329,7 @@
     const finalSources = resolvedSources.length ? resolvedSources : normalizeSources(fallbackTools);
 
     if (aborted) {
+      delete userMsg.pending;
       if (finalContent) {
         const stoppedMsg = {
           role: "assistant",
@@ -1314,7 +1340,9 @@
         };
         st.messages.push(stoppedMsg);
         finalizeLiveBubble(live.wrapper, stoppedMsg);
+        syncActiveSession(true);
       } else {
+        userMsg.failed = true;
         removeLiveAiBubble(live.wrapper);
       }
       setStreamingControls(false);
@@ -1322,6 +1350,8 @@
     }
 
     if (streamError && !finalContent) {
+      delete userMsg.pending;
+      userMsg.failed = true;
       const errMsg = {
         role: "assistant",
         content: streamError,
@@ -1338,6 +1368,7 @@
     }
 
     if (finalContent) {
+      delete userMsg.pending;
       const okMsg = {
         role: "assistant",
         content: finalContent,
@@ -1346,9 +1377,11 @@
       };
       st.messages.push(okMsg);
       finalizeLiveBubble(live.wrapper, okMsg);
-      if (wasEmptyThread) loadSessions({ quiet: true });
+      syncActiveSession(true);
       announce("Response received.");
     } else {
+      delete userMsg.pending;
+      userMsg.failed = true;
       const emptyErr = {
         role: "assistant",
         content: "No response was generated. Try asking again.",
