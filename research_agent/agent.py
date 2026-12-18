@@ -25,7 +25,12 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelRequest, dynamic_prompt
+from langchain.agents.middleware import (
+    ModelCallLimitMiddleware,
+    ModelRequest,
+    ToolCallLimitMiddleware,
+    dynamic_prompt,
+)
 from langchain.chat_models import init_chat_model
 from langchain.tools import tool
 from langsmith import traceable
@@ -327,7 +332,11 @@ timeframes like "last 2 months" or "since March".
 
    **Never trigger for:** single-stock lookups, price checks, simple
    article summaries, or questions answerable from one tool's output.
-9. Do NOT overuse tools -- only call them when they improve your explanation.
+9. **STOP EARLY — DO NOT OVER-SEARCH:**
+   - Answer immediately as soon as your retrieved evidence covers the user's question.
+   - For straightforward questions (a stock price, a ticker lookup, a recent news summary, or a direct factual question), **1–2 tool calls is enough**. Do NOT run extra searches "just in case."
+   - Never repeat a search with a slightly rephrased query when the first call already returned useful evidence or confirmed no results exist.
+   - **Hard budget:** Maximum **{MAX_TOOL_CALLS_PER_TURN} tool calls per turn**. If you approach the limit, stop calling tools and synthesize the clearest answer from what you already have.
 
     ---
 
@@ -459,6 +468,9 @@ AGENT_TOOLS = (
     escalate_to_opus,
 )
 
+MAX_TOOL_CALLS_PER_TURN = 6
+MAX_MODEL_CALLS_PER_TURN = 8
+
 _agent_instance: Any = None
 _agent_lock = threading.Lock()
 
@@ -471,7 +483,17 @@ def get_agent() -> Any:
             if _agent_instance is None:
                 _agent_instance = create_agent(
                     model=_get_chat_model(),
-                    middleware=[_dynamic_system_prompt],
+                    middleware=[
+                        _dynamic_system_prompt,
+                        ToolCallLimitMiddleware(
+                            run_limit=MAX_TOOL_CALLS_PER_TURN,
+                            exit_behavior="continue",
+                        ),
+                        ModelCallLimitMiddleware(
+                            run_limit=MAX_MODEL_CALLS_PER_TURN,
+                            exit_behavior="end",
+                        ),
+                    ],
                     tools=list(AGENT_TOOLS),
                 )
     return _agent_instance

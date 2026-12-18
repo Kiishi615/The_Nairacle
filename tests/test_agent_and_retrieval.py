@@ -110,6 +110,56 @@ def test_agent_excludes_telegram_tool_and_inmemory_checkpointer(monkeypatch: pyt
         monkeypatch.setattr(agent_mod, "_agent_instance", None)
 
 
+def test_agent_enforces_per_turn_tool_call_limit_and_stop_early_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompt = agent_mod._build_system_prompt()
+    assert "STOP EARLY" in prompt
+    assert str(agent_mod.MAX_TOOL_CALLS_PER_TURN) in prompt
+
+    call_count = 0
+    orig_lookup = agent_mod.stock_data._get_nigerian_stocks if hasattr(agent_mod, "stock_data") else None
+    from research_agent import stock_data as stock_data_mod
+
+    def counted_stocks():
+        nonlocal call_count
+        call_count += 1
+        return [{"name": "UBA", "ticker": "NSENG:UBA", "description": "United Bank for Africa PLC"}]
+
+    monkeypatch.setattr(stock_data_mod, "_get_nigerian_stocks", counted_stocks)
+
+    # Model attempts 7 sequential tool calls (exceeding MAX_TOOL_CALLS_PER_TURN=6),
+    # then writes a final answer once the 7th call is blocked.
+    scripted_responses = [
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "lookup_nigerian_ticker",
+                    "args": {"search_term": "UBA"},
+                    "id": f"call_{i}",
+                    "type": "tool_call",
+                }
+            ],
+        )
+        for i in range(agent_mod.MAX_TOOL_CALLS_PER_TURN + 1)
+    ]
+    scripted_responses.append(AIMessage(content="Final answer after hitting tool budget."))
+
+    fake_model = _FakeToolCapableChatModel(messages=iter(scripted_responses))
+    monkeypatch.setattr(agent_mod, "_agent_instance", None)
+    monkeypatch.setattr(agent_mod, "_get_chat_model", lambda: fake_model)
+
+    try:
+        result = agent_mod.get_agent().invoke(
+            {"messages": [{"role": "user", "content": "Tell me about UBA"}]}
+        )
+        assert call_count == agent_mod.MAX_TOOL_CALLS_PER_TURN
+        assert result["messages"][-1].content == "Final answer after hitting tool budget."
+    finally:
+        monkeypatch.setattr(agent_mod, "_agent_instance", None)
+
+
 def test_escalate_to_opus_description_matches_configured_model() -> None:
     desc = agent_mod.escalate_to_opus.description
     assert agent_mod.OPUS_MODEL in desc
