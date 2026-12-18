@@ -112,23 +112,16 @@ def isolated_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 # Auth tests
 # ---------------------------------------------------------------------------
 
-def test_auth_prod_rejects_anonymous_header_and_missing_init_data(
+def test_auth_prod_rejects_missing_auth_and_tampered_init_data(
     isolated_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config_mod, "APP_ENV", "prod")
 
-    # Missing header -> 401
+    # Missing both headers -> 401
     res_missing = isolated_app.get("/api/sessions")
     assert res_missing.status_code == 401
 
-    # X-Anonymous-User-Id MUST be rejected in prod -> 401
-    res_anon = isolated_app.get(
-        "/api/sessions",
-        headers={"X-Anonymous-User-Id": "99999"},
-    )
-    assert res_anon.status_code == 401
-
-    # Tampered initData MUST be rejected in prod -> 401
+    # Tampered initData MUST still be rejected in prod -> 401
     res_bad = isolated_app.get(
         "/api/sessions",
         headers={
@@ -136,6 +129,33 @@ def test_auth_prod_rejects_anonymous_header_and_missing_init_data(
         },
     )
     assert res_bad.status_code == 401
+
+
+def test_auth_prod_accepts_anonymous_web_uuid_and_isolates_users(
+    isolated_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config_mod, "APP_ENV", "prod")
+    user_a = "550e8400-e29b-41d4-a716-446655440000"
+    user_b = "660e8400-e29b-41d4-a716-446655440001"
+
+    create_res = isolated_app.post(
+        "/api/sessions",
+        headers={"X-Anonymous-User-Id": user_a},
+    )
+    assert create_res.status_code == 201
+    session_id = create_res.json()["id"]
+
+    # Same UUID sees its session
+    list_a = isolated_app.get("/api/sessions", headers={"X-Anonymous-User-Id": user_a})
+    assert list_a.status_code == 200
+    assert [s["id"] for s in list_a.json()["sessions"]] == [session_id]
+
+    # Different UUID cannot access user_a's session
+    other_res = isolated_app.get(
+        f"/api/sessions/{session_id}/messages",
+        headers={"X-Anonymous-User-Id": user_b},
+    )
+    assert other_res.status_code == 403
 
 
 def test_auth_prod_accepts_valid_hmac_init_data(

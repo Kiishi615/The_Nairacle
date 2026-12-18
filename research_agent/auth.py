@@ -91,31 +91,39 @@ def validate_init_data(init_data_str: str, bot_token: str,
         return None
 
 
+def _parse_anonymous_user_id(raw: str) -> int | None:
+    """Map an X-Anonymous-User-Id header (integer or browser UUID) to a stable SQLite integer ID."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        return int(cleaned)
+    except ValueError:
+        digest = hashlib.sha256(cleaned.encode("utf-8")).digest()
+        # High-bit 62-bit namespace avoids collisions with real Telegram user IDs while fitting SQLite INTEGER.
+        return (int.from_bytes(digest[:8], "big") & ((1 << 61) - 1)) | (1 << 61)
+
+
 async def verify_telegram_auth(request: Request) -> int:
-    """FastAPI dependency — extracts and validates the Telegram user ID.
+    """FastAPI dependency — extracts the authenticated Telegram or web user ID.
 
-    Reads the X-Telegram-Init-Data header, validates the HMAC signature,
-    and returns the authenticated user's Telegram ID.
-
-    In dev mode (APP_ENV=dev), allows X-Anonymous-User-Id, raw initData
-    user extraction, or a fixed dev user ID (12345).
+    Accepts either signed Telegram Mini App initData (`X-Telegram-Init-Data`)
+    or a browser-generated anonymous ID (`X-Anonymous-User-Id`) for standalone
+    web access. Tampered Telegram signatures are still rejected in non-dev mode.
 
     Raises:
-        HTTPException 401 if validation fails (non-dev environments).
+        HTTPException 401 if neither valid Telegram auth nor an anonymous ID is provided (non-dev).
     """
     init_data = request.headers.get("X-Telegram-Init-Data", "")
 
-    # No init data at all
+    # Standalone web access (no Telegram initData)
     if not init_data:
+        anon_id = _parse_anonymous_user_id(request.headers.get("X-Anonymous-User-Id", ""))
+        if anon_id is not None:
+            return anon_id
         if _is_dev():
-            anon_id_str = request.headers.get("X-Anonymous-User-Id", "")
-            if anon_id_str:
-                try:
-                    return int(anon_id_str)
-                except ValueError:
-                    logger.warning("Invalid X-Anonymous-User-Id header: %r", anon_id_str)
             return 12345  # Fixed dev user ID for local browser testing
-        raise HTTPException(status_code=401, detail="Missing Telegram auth")
+        raise HTTPException(status_code=401, detail="Missing user auth")
 
     # Try proper HMAC validation first
     user = validate_init_data(init_data, config.TELEGRAM_BOT_TOKEN)
