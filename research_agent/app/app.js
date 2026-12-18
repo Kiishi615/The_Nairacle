@@ -677,8 +677,11 @@
     }
     bubble.appendChild(content);
 
-    if (m.tools && m.tools.length) {
-      bubble.appendChild(buildSourcesEl(m.tools));
+    const resolvedSources = normalizeSources(m.sources).length
+      ? normalizeSources(m.sources)
+      : normalizeSources(m.tools);
+    if (resolvedSources.length) {
+      bubble.appendChild(buildSourcesEl(resolvedSources));
     }
 
     if (m.stopped) {
@@ -707,7 +710,42 @@
     return wrapper;
   }
 
-  function buildSourcesEl(tools) {
+  function normalizeSources(raw) {
+    let items = raw;
+    if (typeof items === "string") {
+      try {
+        items = JSON.parse(items);
+      } catch (_) {
+        return [];
+      }
+    }
+    if (!Array.isArray(items)) return [];
+
+    const out = [];
+    const seen = new Set();
+    for (const item of items) {
+      let label = "";
+      let url = "";
+      let title = "";
+      if (typeof item === "string") {
+        label = item.trim();
+      } else if (item && typeof item === "object") {
+        label = String(item.label || item.title || "").trim();
+        url = String(item.url || "").trim();
+        title = String(item.title || "").trim();
+      }
+      if (!label) continue;
+      const safeUrl = /^https?:\/\//i.test(url) ? url : "";
+      const key = label + "|" + safeUrl;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ label, url: safeUrl, title });
+    }
+    return out;
+  }
+
+  function buildSourcesEl(sources) {
+    const items = normalizeSources(sources);
     const details = document.createElement("details");
     details.className = "msg__sources";
     const summary = document.createElement("summary");
@@ -715,14 +753,25 @@
       '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
       '<path d="M9 18l6-6-6-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
       "</svg>" +
-      "<span>Research sources (" + tools.length + ")</span>";
+      "<span>Research sources (" + items.length + ")</span>";
     const list = document.createElement("div");
     list.className = "msg__sources-list";
-    for (const label of tools) {
-      const chip = document.createElement("span");
-      chip.className = "source-chip";
-      chip.textContent = label;
-      list.appendChild(chip);
+    for (const src of items) {
+      if (src.url) {
+        const link = document.createElement("a");
+        link.className = "source-chip source-chip--link";
+        link.href = src.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        if (src.title) link.title = src.title;
+        link.textContent = src.label + " \u2197";
+        list.appendChild(link);
+      } else {
+        const chip = document.createElement("span");
+        chip.className = "source-chip";
+        chip.textContent = src.label;
+        list.appendChild(chip);
+      }
     }
     details.appendChild(summary);
     details.appendChild(list);
@@ -1058,8 +1107,18 @@
     let streamError = "";
     let streamOk = false;
     let aborted = false;
-    const toolsUsed = [];
+    const fallbackTools = [];
+    const resolvedSources = [];
     let rafId = 0;
+
+    function addResolvedSources(items) {
+      for (const src of normalizeSources(items)) {
+        const key = src.label + "|" + src.url;
+        if (!resolvedSources.some((x) => x.label + "|" + x.url === key)) {
+          resolvedSources.push(src);
+        }
+      }
+    }
 
     function scheduleLiveRender() {
       if (rafId) return;
@@ -1086,11 +1145,15 @@
               fullText += chunk;
               scheduleLiveRender();
             },
-            onDone(text) {
+            onDone(text, sources) {
               doneText = text;
+              if (sources && sources.length) addResolvedSources(sources);
             },
             onTool(label) {
-              if (label && toolsUsed.indexOf(label) === -1) toolsUsed.push(label);
+              if (label && fallbackTools.indexOf(label) === -1) fallbackTools.push(label);
+            },
+            onSources(sources) {
+              addResolvedSources(sources);
             },
             onError(msg) {
               streamError = msg || "An error occurred while researching your request.";
@@ -1237,13 +1300,15 @@
     const nowIso = new Date().toISOString();
     const finalContent = fullText || doneText;
 
+    const finalSources = resolvedSources.length ? resolvedSources : normalizeSources(fallbackTools);
+
     if (aborted) {
       if (finalContent) {
         const stoppedMsg = {
           role: "assistant",
           content: finalContent,
           created_at: nowIso,
-          tools: toolsUsed,
+          sources: finalSources,
           stopped: true,
         };
         st.messages.push(stoppedMsg);
@@ -1276,7 +1341,7 @@
         role: "assistant",
         content: finalContent,
         created_at: nowIso,
-        tools: toolsUsed,
+        sources: finalSources,
       };
       st.messages.push(okMsg);
       finalizeLiveBubble(live.wrapper, okMsg);
@@ -1363,13 +1428,16 @@
       }
 
       case "tool_end":
+        if (data && Array.isArray(data.sources) && data.sources.length && cb.onSources) {
+          cb.onSources(data.sources);
+        }
         live.toolEl.hidden = true;
         live.toolLabelEl.textContent = "";
         break;
 
       case "done":
-        if (data && data.content) {
-          cb.onDone(data.content);
+        if (data && (data.content || data.sources)) {
+          cb.onDone(data.content || "", data.sources || []);
         }
         break;
 

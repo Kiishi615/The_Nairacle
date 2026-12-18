@@ -398,7 +398,13 @@ def test_stream_message_avoids_duplicate_user_turn_and_normalizes_list_chunks(
     events = _parse_sse(res.text)
     event_types = [e[0] for e in events]
     assert event_types == ["tool_start", "tool_end", "token", "token", "done"]
-    assert events[-1] == ("done", {"content": "GTCO trades at ₦50."})
+    assert events[-1] == (
+        "done",
+        {
+            "content": "GTCO trades at ₦50.",
+            "sources": [{"label": "TradingView live prices"}],
+        },
+    )
 
     # Persisted messages contain user + normalized assistant reply
     history = isolated_app.get(f"/api/sessions/{session_id}/messages").json()["messages"]
@@ -520,3 +526,81 @@ def test_input_validation_rejects_blank_oversized_and_negative_page(
     # Negative page rejected
     assert isolated_app.get("/api/sessions?page=-1").status_code == 422
     assert isolated_app.get("/api/sessions?page=0").status_code == 200
+
+
+def test_stream_message_emits_and_persists_knowledge_base_and_web_sources(
+    isolated_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FakeSourceStreamAgent:
+        async def astream_events(self, payload: dict, **kwargs):
+            yield {"event": "on_tool_start", "name": "search_knowledge_base", "metadata": {}}
+            yield {
+                "event": "on_tool_end",
+                "name": "search_knowledge_base",
+                "metadata": {},
+                "data": {"output": SimpleNamespace(content="Article from Nairametrics KB")},
+            }
+            yield {"event": "on_tool_start", "name": "search_the_internet", "metadata": {}}
+            yield {
+                "event": "on_tool_end",
+                "name": "search_the_internet",
+                "metadata": {},
+                "data": {
+                    "output": SimpleNamespace(
+                        content=(
+                            "[1] NGX All-Share rises 1.2%\n"
+                            "URL: https://www.businessday.ng/markets/article/ngx-rises/\n"
+                            "---\n"
+                            "[2] CBN holds rate\n"
+                            "URL: https://reuters.com/world/africa/cbn-rate\n"
+                        )
+                    )
+                },
+            }
+            yield {
+                "event": "on_chat_model_stream",
+                "metadata": {"langgraph_node": "model"},
+                "data": {"chunk": SimpleNamespace(content="Summary complete.")},
+            }
+
+    monkeypatch.setattr(sys.modules["research_agent.agent"], "agent", _FakeSourceStreamAgent())
+
+    session_id = isolated_app.post("/api/sessions").json()["id"]
+    res = isolated_app.post(
+        f"/api/sessions/{session_id}/messages/stream",
+        json={"content": "What is new on the NGX?"},
+    )
+    assert res.status_code == 200
+    events = _parse_sse(res.text)
+
+    tool_ends = [data for name, data in events if name == "tool_end"]
+    assert tool_ends[0]["sources"] == [{"label": "Knowledge base"}]
+    assert tool_ends[1]["sources"] == [
+        {
+            "label": "businessday.ng",
+            "url": "https://www.businessday.ng/markets/article/ngx-rises/",
+            "title": "NGX All-Share rises 1.2%",
+        },
+        {
+            "label": "reuters.com",
+            "url": "https://reuters.com/world/africa/cbn-rate",
+            "title": "CBN holds rate",
+        },
+    ]
+
+    done_data = [data for name, data in events if name == "done"][-1]
+    assert [s["label"] for s in done_data["sources"]] == [
+        "Knowledge base",
+        "businessday.ng",
+        "reuters.com",
+    ]
+
+    # Verify sources persisted in SQLite and returned by GET /messages
+    history = isolated_app.get(f"/api/sessions/{session_id}/messages").json()["messages"]
+    assistant_msg = [m for m in history if m["role"] == "assistant"][-1]
+    saved_sources = json.loads(assistant_msg["sources"])
+    assert [s["label"] for s in saved_sources] == [
+        "Knowledge base",
+        "businessday.ng",
+        "reuters.com",
+    ]

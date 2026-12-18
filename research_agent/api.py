@@ -9,7 +9,9 @@ history, switch sessions, etc.
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -37,6 +39,93 @@ _TOOL_LABELS = {
     "compute_ema": "Computing EMA",
     "escalate_to_opus": "Deep analysis with Opus",
 }
+
+# Tool name → completed source label shown under "Research sources"
+_TOOL_SOURCE_LABELS = {
+    "search_knowledge_base": "Knowledge base",
+    "search_the_internet": "Web search",
+    "deep_market_research": "Deep research",
+    "lookup_nigerian_ticker": "NGX ticker directory",
+    "search_stock_price": "TradingView live prices",
+    "search_historic_stock_price": "NGX historic prices",
+    "compute_ema": "EMA technical analysis",
+    "escalate_to_opus": "Deep analysis",
+}
+
+_WEB_RESEARCH_TOOLS = {"search_the_internet", "deep_market_research"}
+_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
+_INDEXED_TITLE_RE = re.compile(r"^\s*\[\d+\]\s+(.+)$")
+
+
+def _tool_output_text(output: object) -> str:
+    if output is None:
+        return ""
+    if isinstance(output, str):
+        return output
+    content = getattr(output, "content", None)
+    if content is not None:
+        return extract_message_text(content)
+    return str(output)
+
+
+def _extract_web_sources(text: str, max_sources: int = 8) -> list[dict[str, str]]:
+    """Extract deduplicated {label, url, title?} dicts from web/deep research tool output."""
+    sources: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    pending_title = ""
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        title_match = _INDEXED_TITLE_RE.match(line)
+        if title_match:
+            candidate = title_match.group(1).strip()
+            if not candidate.startswith(("http://", "https://")):
+                pending_title = candidate
+
+        for match in _URL_RE.findall(line):
+            url = match.rstrip(".,;:!?")
+            if url in seen_urls:
+                continue
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+            seen_urls.add(url)
+            domain = parsed.netloc.lower()
+            if domain.startswith("www."):
+                domain = domain[4:]
+            entry: dict[str, str] = {"label": domain, "url": url}
+            if pending_title:
+                entry["title"] = pending_title
+                pending_title = ""
+            sources.append(entry)
+            if len(sources) >= max_sources:
+                return sources
+
+    return sources
+
+
+def _extract_tool_sources(tool_name: str, output: object) -> list[dict[str, str]]:
+    """Convert a completed tool execution into user-facing source attribution entries."""
+    if tool_name == "search_knowledge_base":
+        return [{"label": "Knowledge base"}]
+
+    if tool_name in _WEB_RESEARCH_TOOLS:
+        web_sources = _extract_web_sources(_tool_output_text(output))
+        if web_sources:
+            return web_sources
+        return [{"label": _TOOL_SOURCE_LABELS[tool_name]}]
+
+    label = _TOOL_SOURCE_LABELS.get(tool_name, tool_name)
+    return [{"label": label}]
+
+
+def _merge_sources(target: list[dict[str, str]], new_items: list[dict[str, str]]) -> None:
+    seen = {(item.get("label", ""), item.get("url", "")) for item in target}
+    for item in new_items:
+        key = (item.get("label", ""), item.get("url", ""))
+        if key not in seen and item.get("label"):
+            seen.add(key)
+            target.append(item)
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +252,7 @@ async def save_turn_and_summarize(
     assistant_reply: str,
     *,
     user_saved: bool = False,
+    sources: list[dict] | None = None,
     session_manager: SessionManager | None = None,
 ) -> None:
     """Persist turn messages, auto-title the first exchange, and update summary."""
@@ -170,7 +260,7 @@ async def save_turn_and_summarize(
 
     if not user_saved:
         await mgr.add_message(session_id, "user", user_content)
-    await mgr.add_message(session_id, "assistant", assistant_reply)
+    await mgr.add_message(session_id, "assistant", assistant_reply, sources=sources)
 
     msg_count = await mgr.get_message_count(session_id)
     if msg_count <= 2:
@@ -261,6 +351,7 @@ async def stream_message(session_id: str, body: MessageRequest,
     async def sse_generator():
         """Async generator that yields SSE events."""
         full_response = ""
+        collected_sources: list[dict[str, str]] = []
 
         try:
             async with asyncio.timeout(_AGENT_TIMEOUT):
@@ -297,7 +388,13 @@ async def stream_message(session_id: str, body: MessageRequest,
 
                     elif kind == "on_tool_end":
                         tool_name = event.get("name", "unknown")
-                        yield _sse_event("tool_end", {"tool": tool_name})
+                        tool_output = event.get("data", {}).get("output")
+                        sources = _extract_tool_sources(tool_name, tool_output)
+                        _merge_sources(collected_sources, sources)
+                        yield _sse_event("tool_end", {
+                            "tool": tool_name,
+                            "sources": sources,
+                        })
 
         except asyncio.TimeoutError:
             logger.error("Stream timed out after %ds for session %s", _AGENT_TIMEOUT, session_id)
@@ -316,10 +413,17 @@ async def stream_message(session_id: str, body: MessageRequest,
         if not full_response:
             full_response = "I wasn't able to generate a response. Please try again."
 
-        yield _sse_event("done", {"content": full_response})
+        yield _sse_event("done", {
+            "content": full_response,
+            "sources": collected_sources,
+        })
 
         await save_turn_and_summarize(
-            session_id, body.content, full_response, user_saved=True
+            session_id,
+            body.content,
+            full_response,
+            user_saved=True,
+            sources=collected_sources,
         )
 
     return StreamingResponse(

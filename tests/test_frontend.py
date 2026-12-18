@@ -279,8 +279,11 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
                 # Intentionally split event: and data: across separate writes to verify F6 fix
                 chunks = [
                     b'event: tool_start\n',
-                    b'data: {"tool":"ngx_prices","label":"Fetching NGX prices"}\n\n',
-                    b'event: tool_end\ndata: {"tool":"ngx_prices"}\n\n',
+                    b'data: {"tool":"search_knowledge_base","label":"Searching knowledge base"}\n\n',
+                    b'event: tool_end\ndata: {"tool":"search_knowledge_base","sources":[{"label":"Knowledge base"}]}\n\n',
+                    b'event: tool_start\n',
+                    b'data: {"tool":"search_the_internet","label":"Searching the internet"}\n\n',
+                    b'event: tool_end\ndata: {"tool":"search_the_internet","sources":[{"label":"businessday.ng","url":"https://businessday.ng/ngx","title":"NGX update"},{"label":"bad","url":"javascript:alert(1)"}]}\n\n',
                     b'event: token\n',
                     (
                         'data: {"content":"## NGX Snapshot\\n\\n| Ticker | Close (NGN) | Change |\\n'
@@ -409,7 +412,13 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             assert check["hasTableWrap"] is True
             assert check["safeLinkRel"] == "noopener noreferrer"
             assert check["badLinkHref"] is None
-            assert "Fetching NGX prices" in check["sourcesText"]
+            assert "Knowledge base" in check["sourcesText"]
+            assert "Searching knowledge base" not in check["sourcesText"]
+            assert "businessday.ng" in check["sourcesText"]
+            src_link = page.locator('.msg__sources a.source-chip--link[href="https://businessday.ng/ngx"]')
+            assert src_link.count() == 1
+            assert src_link.get_attribute("rel") == "noopener noreferrer"
+            assert page.locator('.msg__sources a[href^="javascript:"]').count() == 0
 
             # 4. SSE error event preserved (not overwritten on stream close) + Retry present
             state.stream_mode = "sse_error"
@@ -453,10 +462,13 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             assert created_empty_id in state.switched_ids
 
             # 7. Session delete flow wired cleanly
+            sessions_before_delete = len(state.sessions)
             page.click("#btn-menu")
             page.locator(".session-delete").first.click()
             page.locator(".session-confirm__btn--danger").click()
-            page.wait_for_timeout(150)
+            page.wait_for_function(
+                f"() => document.querySelectorAll('#session-list .session-item').length === {sessions_before_delete - 1}"
+            )
             assert len(state.deleted_ids) == 1
 
             # 8. Ephemeral server restart recovery: stale activeId 404 auto-creates a new session and succeeds

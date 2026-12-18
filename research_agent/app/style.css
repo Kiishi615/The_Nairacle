@@ -1253,6 +1253,19 @@ a {
   color: var(--text-secondary);
 }
 
+a.source-chip--link {
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out), background 140ms var(--ease-out);
+}
+
+a.source-chip--link:hover,
+a.source-chip--link:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--accent-border, var(--glass-border-strong, currentColor));
+  text-decoration: none;
+}
+
 /* --- Message Footer & Actions --- */
 .msg__footer {
   display: flex;
