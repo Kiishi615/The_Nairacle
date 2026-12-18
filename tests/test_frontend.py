@@ -254,6 +254,9 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
             m_stream = re.match(r"^/api/sessions/([^/]+)/messages/stream$", path)
             if m_stream:
                 sid = m_stream.group(1)
+                if not any(s["id"] == sid for s in state.sessions):
+                    self._send_json(404, {"detail": "Session not found"})
+                    return
                 prompt = payload.get("content", "")
                 state.messages.setdefault(sid, []).append(
                     {"role": "user", "content": prompt, "created_at": "2026-12-17T10:01:00Z"}
@@ -292,6 +295,13 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
                     self.wfile.flush()
                     time.sleep(0.01)
                 return
+
+            m_sync = re.match(r"^/api/sessions/([^/]+)/messages$", path)
+            if m_sync:
+                sid = m_sync.group(1)
+                if not any(s["id"] == sid for s in state.sessions):
+                    self._send_json(404, {"detail": "Session not found"})
+                    return
 
             self.send_error(404)
 
@@ -448,6 +458,21 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             page.locator(".session-confirm__btn--danger").click()
             page.wait_for_timeout(150)
             assert len(state.deleted_ids) == 1
+
+            # 8. Ephemeral server restart recovery: stale activeId 404 auto-creates a new session and succeeds
+            page.click("#btn-new-chat")
+            page.wait_for_timeout(150)
+            state.sessions.clear()
+            state.messages.clear()
+            state.stream_mode = "ok"
+            page.fill("#msg-input", "After server restart query")
+            page.click("#btn-send")
+            page.wait_for_function(
+                "() => Array.from(document.querySelectorAll('#messages .msg--ai')).some(el => el.textContent.includes('NGX Snapshot'))",
+                timeout=5000,
+            )
+            assert len(state.sessions) == 1
+            assert not page.locator(".msg__bubble--error", has_text="Session not found").count()
 
             assert page_errors == []
             browser.close()

@@ -391,6 +391,16 @@
     el.chatLoading.hidden = true;
 
     if (!res.ok) {
+      if (res.status === 404) {
+        st.sessions = st.sessions.filter((s) => s.id !== id);
+        if (st.activeId === id) st.activeId = null;
+        st.messages = [];
+        renderSessions();
+        updateThreadTitle();
+        renderMessages();
+        loadSessions({ quiet: true });
+        return;
+      }
       st.messages = [];
       showError("Could not load messages for this session. " + res.error, () => loadMessages(id));
       renderMessages();
@@ -1026,7 +1036,7 @@
       updateThreadTitle();
     }
 
-    const requestSessionId = st.activeId;
+    let requestSessionId = st.activeId;
     const userMsg = { role: "user", content: txt, created_at: new Date().toISOString() };
     st.messages.push(userMsg);
     const activeSess = st.sessions.find((s) => s.id === requestSessionId);
@@ -1096,12 +1106,41 @@
     }
 
     try {
-      const resp = await fetch(API + "/sessions/" + encodeURIComponent(requestSessionId) + "/messages/stream", {
+      let resp = await fetch(API + "/sessions/" + encodeURIComponent(requestSessionId) + "/messages/stream", {
         method: "POST",
         headers: apiHeaders(),
         body: JSON.stringify({ content: txt }),
         signal: ctrl.signal,
       });
+
+      /* Ephemeral host restarts wipe in-container SQLite; recover seamlessly into a new session */
+      if (resp.status === 404 && st.activeId === requestSessionId) {
+        const staleId = requestSessionId;
+        st.sessions = st.sessions.filter((s) => s.id !== staleId);
+        const recovered = await api("/sessions", { method: "POST", signal: ctrl.signal });
+        if (recovered.ok && recovered.data && recovered.data.id) {
+          requestSessionId = recovered.data.id;
+          st.activeId = requestSessionId;
+          st.sessions.unshift({
+            id: requestSessionId,
+            title: txt.slice(0, 48),
+            created_at: recovered.data.created_at || new Date().toISOString(),
+            message_count: 1,
+          });
+          renderSessions();
+          updateThreadTitle();
+          resp = await fetch(API + "/sessions/" + encodeURIComponent(requestSessionId) + "/messages/stream", {
+            method: "POST",
+            headers: apiHeaders(),
+            body: JSON.stringify({ content: txt }),
+            signal: ctrl.signal,
+          });
+        } else {
+          st.activeId = null;
+          renderSessions();
+          updateThreadTitle();
+        }
+      }
 
       if (!resp.ok || !resp.body) {
         throw new Error("stream-unavailable-" + resp.status);
@@ -1155,6 +1194,12 @@
           appendMessageEl(fallback.data.message);
           if (wasEmptyThread) loadSessions({ quiet: true });
         } else {
+          if (fallback.status === 404) {
+            st.sessions = st.sessions.filter((s) => s.id !== requestSessionId);
+            st.activeId = null;
+            renderSessions();
+            updateThreadTitle();
+          }
           const errMsg = {
             role: "assistant",
             content: fallback.error || "Could not reach Nairacle. Please try again.",
