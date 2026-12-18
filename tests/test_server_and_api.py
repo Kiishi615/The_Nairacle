@@ -533,14 +533,24 @@ def test_stream_message_emits_and_persists_knowledge_base_and_web_sources(
 ) -> None:
     class _FakeSourceStreamAgent:
         async def astream_events(self, payload: dict, **kwargs):
-            yield {"event": "on_tool_start", "name": "search_knowledge_base", "metadata": {}}
+            yield {
+                "event": "on_tool_start",
+                "name": "search_knowledge_base",
+                "metadata": {},
+                "data": {"input": {"query": "NGX banking earnings"}},
+            }
             yield {
                 "event": "on_tool_end",
                 "name": "search_knowledge_base",
                 "metadata": {},
                 "data": {"output": SimpleNamespace(content="Article from Nairametrics KB")},
             }
-            yield {"event": "on_tool_start", "name": "search_the_internet", "metadata": {}}
+            yield {
+                "event": "on_tool_start",
+                "name": "search_the_internet",
+                "metadata": {},
+                "data": {"input": {"query": "CBN MPR decision"}},
+            }
             yield {
                 "event": "on_tool_end",
                 "name": "search_the_internet",
@@ -572,6 +582,10 @@ def test_stream_message_emits_and_persists_knowledge_base_and_web_sources(
     )
     assert res.status_code == 200
     events = _parse_sse(res.text)
+
+    tool_starts = [data for name, data in events if name == "tool_start"]
+    assert tool_starts[0]["label"] == 'Searching Nairametrics archive for "NGX banking earnings"'
+    assert tool_starts[1]["label"] == 'Searching the web for "CBN MPR decision"'
 
     tool_ends = [data for name, data in events if name == "tool_end"]
     assert tool_ends[0]["sources"] == [{"label": "Knowledge base"}]

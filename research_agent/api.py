@@ -57,6 +57,70 @@ _URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
 _INDEXED_TITLE_RE = re.compile(r"^\s*\[\d+\]\s+(.+)$")
 
 
+def _clip_phrase(text: object, max_len: int = 56) -> str:
+    cleaned = " ".join(str(text or "").split()).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
+
+
+def _describe_tool_start(tool_name: str, tool_input: object) -> str:
+    """Build a specific, ChatGPT-style live activity label from tool arguments."""
+    args: dict = {}
+    if isinstance(tool_input, dict):
+        args = tool_input
+    elif isinstance(tool_input, str) and tool_input.strip():
+        try:
+            parsed = json.loads(tool_input)
+            if isinstance(parsed, dict):
+                args = parsed
+            else:
+                args = {"query": tool_input}
+        except Exception:
+            args = {"query": tool_input}
+
+    if tool_name == "search_knowledge_base":
+        q = _clip_phrase(args.get("query", ""))
+        return f'Searching Nairametrics archive for "{q}"' if q else "Searching Nairametrics archive"
+
+    if tool_name == "search_the_internet":
+        q = _clip_phrase(args.get("query", ""))
+        return f'Searching the web for "{q}"' if q else "Searching the web"
+
+    if tool_name == "deep_market_research":
+        focus = _clip_phrase(args.get("sub_topic") or args.get("query", ""))
+        return f'Running deep research on "{focus}"' if focus else "Running deep market research"
+
+    if tool_name == "lookup_nigerian_ticker":
+        term = _clip_phrase(args.get("search_term", ""), 40)
+        return f'Looking up NGX ticker for "{term}"' if term else "Looking up NGX ticker"
+
+    if tool_name == "search_stock_price":
+        ticker = _clip_phrase(args.get("ticker", ""), 30)
+        return f"Checking live NGX quote for {ticker}" if ticker else "Checking live NGX quote"
+
+    if tool_name == "search_historic_stock_price":
+        stock = _clip_phrase(args.get("stock_name", ""), 36)
+        start = str(args.get("start_date") or "").strip()
+        end = str(args.get("end_date") or "").strip()
+        if stock and start and end:
+            return f"Loading {stock} prices ({start} to {end})"
+        if stock and start:
+            return f"Loading {stock} price on {start}"
+        if stock:
+            return f"Loading recent {stock} price history"
+        return "Loading NGX historic prices"
+
+    if tool_name == "compute_ema":
+        stock = _clip_phrase(args.get("stock_name", ""), 36)
+        return f"Calculating 20 & 50-day EMA for {stock}" if stock else "Calculating 20 & 50-day EMA"
+
+    if tool_name == "escalate_to_opus":
+        return "Running deeper financial analysis"
+
+    return _TOOL_LABELS.get(tool_name, f"Running {tool_name}")
+
+
 def _tool_output_text(output: object) -> str:
     if output is None:
         return ""
@@ -380,7 +444,8 @@ async def stream_message(session_id: str, body: MessageRequest,
                     # --- Tool lifecycle ------------------------------------------
                     elif kind == "on_tool_start":
                         tool_name = event.get("name", "unknown")
-                        label = _TOOL_LABELS.get(tool_name, f"Running {tool_name}")
+                        tool_input = event.get("data", {}).get("input")
+                        label = _describe_tool_start(tool_name, tool_input)
                         yield _sse_event("tool_start", {
                             "tool": tool_name,
                             "label": label,

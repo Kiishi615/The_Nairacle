@@ -119,6 +119,9 @@ def test_css_craft_motion_and_wcag_aa_contrast():
     assert "@media (hover: hover) and (pointer: fine)" in css
     assert ":focus-visible" in css
     assert "tabular-nums" in css
+    assert ".orbital-loader" in css
+    assert "orbitalPlaneTilt" in css
+    assert "orbitalReducedPulse" in css
 
     dark_block = css.split('[data-theme="light"]', 1)[0]
     light_block = css.split('[data-theme="light"]', 1)[1].split("*, *::before", 1)[0]

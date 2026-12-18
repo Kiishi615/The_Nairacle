@@ -177,7 +177,7 @@
     <!-- Chat area -->
     <div id="chat-area" class="chat-area" role="log" aria-live="polite" aria-relevant="additions" style="display:none;">
       <div id="chat-loading" class="chat-loading" hidden>
-        <span class="spinner" aria-hidden="true"></span>
+        <span class="orbital-loader" aria-hidden="true"><span class="orbital-plane"><span class="orbital-ball"></span><span class="orbital-ball"></span><span class="orbital-ball"></span></span></span>
         <span>Loading conversation...</span>
       </div>
       <div id="messages" class="messages"></div>
@@ -196,7 +196,12 @@
           </span>
         </div>
         <div class="msg__bubble msg__bubble--ai">
-          <div class="thinking-status" role="status"><span class="spinner" aria-hidden="true"></span><span>Researching markets...</span></div>
+          <div class="research-activity" role="status">
+            <div class="research-activity__current">
+              <span class="orbital-loader" aria-hidden="true"><span class="orbital-plane"><span class="orbital-ball"></span><span class="orbital-ball"></span><span class="orbital-ball"></span></span></span>
+              <span class="research-activity__label">Reviewing your question</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

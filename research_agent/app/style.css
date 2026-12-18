@@ -117,6 +117,7 @@
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -1342,29 +1343,121 @@ a.source-chip--link:focus-visible {
   margin: 16px auto 0;
 }
 
-.thinking-status {
-  display: inline-flex;
-  align-items: center;
+/* --- Unified Live Research Activity & 3D Orbital Loader --- */
+.research-activity {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   font-family: var(--font-ui);
+}
+
+.research-activity__current {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-size: 0.875rem;
-  color: var(--text-secondary);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.4;
 }
 
-.spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--glass-border-strong);
-  border-top-color: var(--accent-text);
-  border-radius: 50%;
+.research-activity__label {
   display: inline-block;
-  flex-shrink: 0;
-  animation: spin 700ms linear infinite;
+  animation: activityStepIn 180ms var(--ease-out) both;
 }
 
-@keyframes spin {
+.research-activity__log {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 2px;
+}
+
+.research-activity__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+  animation: activityStepIn 180ms var(--ease-out) both;
+}
+
+.research-activity__step svg {
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
+
+@keyframes activityStepIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
   to {
-    transform: rotate(360deg);
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 3D orbital bouncing spheres rotating between XY and XZ planes */
+.orbital-loader {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 20px;
+  flex-shrink: 0;
+  perspective: 96px;
+}
+
+.orbital-plane {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transform-style: preserve-3d;
+  will-change: transform;
+  animation: orbitalPlaneTilt 2600ms var(--ease-in-out) infinite;
+}
+
+.orbital-ball {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #ffffff 0%, var(--accent-text) 55%, var(--accent-text) 100%);
+  will-change: transform, opacity;
+  animation: orbitalBallBounce 1100ms var(--ease-in-out) infinite;
+}
+
+.orbital-ball:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.orbital-ball:nth-child(3) {
+  animation-delay: 280ms;
+}
+
+@keyframes orbitalPlaneTilt {
+  0%, 100% {
+    transform: rotateX(0deg) rotateY(0deg);
+  }
+  35% {
+    transform: rotateX(68deg) rotateY(22deg);
+  }
+  65% {
+    transform: rotateX(68deg) rotateY(-22deg);
+  }
+}
+
+@keyframes orbitalBallBounce {
+  0%, 100% {
+    transform: translate3d(0, 3px, -2px) scale(0.86);
+    opacity: 0.55;
+  }
+  45% {
+    transform: translate3d(0, -4.5px, 3.5px) scale(1.12);
+    opacity: 1;
   }
 }
 
@@ -1624,8 +1717,28 @@ a.source-chip--link:focus-visible {
     animation: none;
   }
 
-  .spinner {
-    animation-duration: 1800ms;
+  .orbital-plane {
+    animation: none;
+    transform: none;
+  }
+
+  .orbital-ball {
+    animation: orbitalReducedPulse 1600ms ease-in-out infinite;
+    transform: none;
+  }
+
+  .research-activity__label,
+  .research-activity__step {
+    animation: none;
+  }
+
+  @keyframes orbitalReducedPulse {
+    0%, 100% {
+      opacity: 0.35;
+    }
+    50% {
+      opacity: 1;
+    }
   }
 
   .streaming-cursor {

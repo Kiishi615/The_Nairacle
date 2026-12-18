@@ -1124,6 +1124,7 @@
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
+        if (live.activityEl) live.activityEl.hidden = true;
         const nearBottom = isNearBottom();
         live.contentEl.innerHTML = renderSafeMarkdown(fullText) + '<span class="streaming-cursor" aria-hidden="true"></span>';
         if (nearBottom) scrollDown(false);
@@ -1366,6 +1367,41 @@
   /* ------------------------------------------------------------------ */
   /* SSE Live Bubble Helpers                                            */
   /* ------------------------------------------------------------------ */
+  function orbitalLoaderMarkup() {
+    return (
+      '<span class="orbital-loader" aria-hidden="true">' +
+      '<span class="orbital-plane">' +
+      '<span class="orbital-ball"></span>' +
+      '<span class="orbital-ball"></span>' +
+      '<span class="orbital-ball"></span>' +
+      "</span></span>"
+    );
+  }
+
+  function setActivityLabel(live, text) {
+    if (!live || !live.activityLabelEl) return;
+    live.activityLabelEl.textContent = text;
+    /* Retrigger subtle entry transition on step change */
+    live.activityLabelEl.style.animation = "none";
+    void live.activityLabelEl.offsetWidth;
+    live.activityLabelEl.style.animation = "";
+  }
+
+  function appendCompletedStep(live, label) {
+    if (!live || !live.activityLogEl || !label) return;
+    live.activityLogEl.hidden = false;
+    const step = document.createElement("div");
+    step.className = "research-activity__step";
+    step.innerHTML =
+      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+      '<path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      "</svg>";
+    const span = document.createElement("span");
+    span.textContent = label;
+    step.appendChild(span);
+    live.activityLogEl.appendChild(step);
+  }
+
   function createLiveAiBubble() {
     setWelcomeMode(false);
 
@@ -1376,13 +1412,14 @@
       mascotMarkup("nairacle-mascot--sm", "thinking") +
       "</div>" +
       '<div class="msg__bubble msg__bubble--ai">' +
-      '<div class="msg__tool-status" hidden>' +
-      '<span class="spinner" aria-hidden="true"></span>' +
-      '<span class="msg__tool-label"></span>' +
+      '<div class="research-activity" role="status">' +
+      '<div class="research-activity__current">' +
+      orbitalLoaderMarkup() +
+      '<span class="research-activity__label">Reviewing your question</span>' +
       "</div>" +
-      '<div class="msg__content">' +
-      '<div class="thinking-status" role="status"><span class="spinner" aria-hidden="true"></span><span>Researching markets...</span></div>' +
+      '<div class="research-activity__log" hidden></div>' +
       "</div>" +
+      '<div class="msg__content"></div>' +
       "</div>";
 
     el.msgs.appendChild(wrapper);
@@ -1391,8 +1428,10 @@
     return {
       wrapper,
       contentEl: wrapper.querySelector(".msg__content"),
-      toolEl: wrapper.querySelector(".msg__tool-status"),
-      toolLabelEl: wrapper.querySelector(".msg__tool-label"),
+      activityEl: wrapper.querySelector(".research-activity"),
+      activityLabelEl: wrapper.querySelector(".research-activity__label"),
+      activityLogEl: wrapper.querySelector(".research-activity__log"),
+      activeStepLabel: "",
     };
   }
 
@@ -1419,10 +1458,11 @@
         break;
 
       case "tool_start": {
-        const label = (data && (data.label || data.tool)) || "Searching market data";
+        const label = (data && (data.label || data.tool)) || "Searching market sources";
         cb.onTool(label);
-        live.toolLabelEl.textContent = label + "...";
-        live.toolEl.hidden = false;
+        live.activeStepLabel = label;
+        if (live.activityEl) live.activityEl.hidden = false;
+        setActivityLabel(live, label);
         if (isNearBottom()) scrollDown(false);
         break;
       }
@@ -1431,8 +1471,12 @@
         if (data && Array.isArray(data.sources) && data.sources.length && cb.onSources) {
           cb.onSources(data.sources);
         }
-        live.toolEl.hidden = true;
-        live.toolLabelEl.textContent = "";
+        if (live.activeStepLabel) {
+          appendCompletedStep(live, live.activeStepLabel);
+          live.activeStepLabel = "";
+        }
+        setActivityLabel(live, "Synthesizing findings");
+        if (isNearBottom()) scrollDown(false);
         break;
 
       case "done":
