@@ -478,11 +478,8 @@ async def stream_message(session_id: str, body: MessageRequest,
         if not full_response:
             full_response = "I wasn't able to generate a response. Please try again."
 
-        yield _sse_event("done", {
-            "content": full_response,
-            "sources": collected_sources,
-        })
-
+        # Persist assistant turn BEFORE yielding `done` so disconnects or immediate
+        # sidebar reloads never lose the message or miss the generated title.
         await save_turn_and_summarize(
             session_id,
             body.content,
@@ -490,6 +487,11 @@ async def stream_message(session_id: str, body: MessageRequest,
             user_saved=True,
             sources=collected_sources,
         )
+
+        yield _sse_event("done", {
+            "content": full_response,
+            "sources": collected_sources,
+        })
 
     return StreamingResponse(
         sse_generator(),

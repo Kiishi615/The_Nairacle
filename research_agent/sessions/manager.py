@@ -84,7 +84,7 @@ class SessionManager:
     async def get_active_session(self, user_id: int) -> Session | None:
         """Return the user's currently active session, or None."""
         row = await db.fetch_one(
-            "SELECT * FROM sessions WHERE user_id = ? AND is_active = 1",
+            "SELECT * FROM sessions WHERE user_id = ? AND is_active = TRUE",
             (user_id,),
         )
         if row is None:
@@ -95,7 +95,7 @@ class SessionManager:
         """Atomically load the active session or create a fresh one."""
         async with db.transaction() as conn:
             cursor = await conn.execute(
-                "SELECT * FROM sessions WHERE user_id = ? AND is_active = 1",
+                "SELECT * FROM sessions WHERE user_id = ? AND is_active = TRUE",
                 (user_id,),
             )
             row = await cursor.fetchone()
@@ -108,7 +108,7 @@ class SessionManager:
 
             await conn.execute(
                 "INSERT INTO sessions (id, user_id, is_active, created_at, updated_at) "
-                "VALUES (?, ?, 1, ?, ?)",
+                "VALUES (?, ?, TRUE, ?, ?)",
                 (session_id, user_id, now_iso, now_iso),
             )
 
@@ -140,6 +140,7 @@ class SessionManager:
         rows = await db.fetch_all(
             "SELECT s.*, "
             "  (SELECT COUNT(*) FROM messages WHERE session_id = s.id) AS msg_count, "
+            "  (SELECT COUNT(*) FROM messages WHERE session_id = s.id) AS message_count, "
             "  (SELECT content FROM messages WHERE session_id = s.id "
             "   ORDER BY created_at DESC, id DESC LIMIT 1) AS last_message "
             "FROM sessions s "
@@ -162,7 +163,7 @@ class SessionManager:
             await self._deactivate_all(conn, user_id)
             await conn.execute(
                 "INSERT INTO sessions (id, user_id, is_active, created_at, updated_at) "
-                "VALUES (?, ?, 1, ?, ?)",
+                "VALUES (?, ?, TRUE, ?, ?)",
                 (session_id, user_id, now_iso, now_iso),
             )
 
@@ -180,7 +181,7 @@ class SessionManager:
         async with db.transaction() as conn:
             await self._deactivate_all(conn, user_id)
             await conn.execute(
-                "UPDATE sessions SET is_active = 1, updated_at = ? "
+                "UPDATE sessions SET is_active = TRUE, updated_at = ? "
                 "WHERE id = ? AND user_id = ?",
                 (now_iso, session_id, user_id),
             )
@@ -206,8 +207,12 @@ class SessionManager:
             )
 
     async def delete_session(self, session_id: str):
-        """Atomically remove a session and its messages (via FK cascade)."""
+        """Atomically remove a session and its messages."""
         async with db.transaction() as conn:
+            await conn.execute(
+                "DELETE FROM messages WHERE session_id = ?",
+                (session_id,),
+            )
             await conn.execute(
                 "DELETE FROM sessions WHERE id = ?",
                 (session_id,),
@@ -322,9 +327,9 @@ class SessionManager:
 
     @staticmethod
     async def _deactivate_all(conn, user_id: int):
-        """Set is_active = 0 for all active sessions belonging to *user_id*."""
+        """Set is_active = FALSE for all active sessions belonging to *user_id*."""
         await conn.execute(
-            "UPDATE sessions SET is_active = 0 WHERE user_id = ? AND is_active = 1",
+            "UPDATE sessions SET is_active = FALSE WHERE user_id = ? AND is_active = TRUE",
             (user_id,),
         )
 

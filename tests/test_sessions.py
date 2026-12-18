@@ -317,3 +317,86 @@ def test_check_db_health_healthy_and_error(
         assert await db.check_db_health() is False
 
     asyncio.run(_run())
+
+
+def test_postgres_session_backend_selection_translation_and_tx(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from datetime import datetime, timezone
+
+    # 1. Explicit NAIRACLE_DB_PATH or non-default DB_PATH always keeps SQLite isolated
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@example.com/db")
+    monkeypatch.setenv("NAIRACLE_DB_PATH", str(tmp_path / "override.db"))
+    assert db._use_postgres() is False
+
+    monkeypatch.delenv("NAIRACLE_DB_PATH", raising=False)
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "custom.db")
+    assert db._use_postgres() is False
+
+    # 2. Default DB_PATH + DATABASE_URL selects PostgreSQL
+    monkeypatch.setattr(db, "DB_PATH", db._DEFAULT_DB_PATH)
+    assert db._use_postgres() is True
+    assert db._to_pg_sql("SELECT * FROM sessions WHERE id = ? AND user_id = ?") == (
+        "SELECT * FROM sessions WHERE id = %s AND user_id = %s"
+    )
+
+    # 3. Verify Postgres transaction, fetch_one, and datetime UTC ISO normalization
+    executed: list[tuple[str, tuple]] = []
+    committed = []
+    rolled_back = []
+
+    class _FakeCursor:
+        def __init__(self) -> None:
+            self.description = [("id",), ("created_at",)]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql: str, params: tuple = ()):
+            executed.append((sql, params))
+
+        def fetchone(self):
+            return ("sess-pg-1", datetime(2026, 12, 18, 22, 0, 0, tzinfo=timezone.utc))
+
+        def fetchall(self):
+            return [self.fetchone()]
+
+    class _FakePgConn:
+        def cursor(self):
+            return _FakeCursor()
+
+        def commit(self):
+            committed.append(True)
+
+        def rollback(self):
+            rolled_back.append(True)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(db, "_pg_connect_sync", lambda _dsn: _FakePgConn())
+
+    async def _run() -> None:
+        row = await db.fetch_one("SELECT id, created_at FROM sessions WHERE id = ?", ("sess-pg-1",))
+        assert row == {
+            "id": "sess-pg-1",
+            "created_at": "2026-12-18T22:00:00.000000+00:00",
+        }
+        assert executed[-1] == ("SELECT id, created_at FROM sessions WHERE id = %s", ("sess-pg-1",))
+
+        async with db.transaction() as conn:
+            cur = await conn.execute("UPDATE sessions SET title = ? WHERE id = ?", ("NGX", "sess-pg-1"))
+            fetched = await cur.fetchone()
+            assert fetched["id"] == "sess-pg-1"
+        assert len(committed) == 1
+
+        with pytest.raises(RuntimeError):
+            async with db.transaction() as conn:
+                await conn.execute("DELETE FROM sessions WHERE id = ?", ("sess-pg-1",))
+                raise RuntimeError("abort")
+        assert len(rolled_back) == 1
+
+    asyncio.run(_run())
