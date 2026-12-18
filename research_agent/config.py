@@ -7,8 +7,9 @@ Env vars can override any .cfg value using APP_{SECTION}_{KEY} naming.
 """
 
 import configparser
+import logging
 import os
-import sys
+import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -21,13 +22,19 @@ CONFIG_DIR = SCRIPT_DIR / "configs"
 
 # .env loading — optional, for local development only.
 # On Railway / production, secrets are injected as real env vars.
-# We check multiple possible locations for the .env file.
-_env_candidates = [
-    Path(os.getenv("DOTENV_PATH", ""))  if os.getenv("DOTENV_PATH") else None,
-    SCRIPT_DIR / ".env",                # research_agent/.env
-    SCRIPT_DIR.parent / ".env",         # day04-Final_Project/.env
-    SCRIPT_DIR.parent.parent / ".env",  # 7-day bootcamp/.env (original location)
-]
+_explicit_dotenv = os.getenv("DOTENV_PATH", "").strip()
+if _explicit_dotenv:
+    _explicit_path = Path(_explicit_dotenv)
+    if not _explicit_path.exists():
+        raise FileNotFoundError(
+            f"DOTENV_PATH file not found: {_explicit_path.resolve()}"
+        )
+    _env_candidates = [_explicit_path]
+else:
+    _env_candidates = [
+        SCRIPT_DIR / ".env",                # research_agent/.env
+        SCRIPT_DIR.parent / ".env",         # repo root/.env
+    ]
 for _candidate in _env_candidates:
     if _candidate and _candidate.exists():
         load_dotenv(_candidate)
@@ -56,19 +63,15 @@ os.environ.setdefault("LANGCHAIN_PROJECT", os.getenv("LANGCHAIN_PROJECT", "defau
 # ---------------------------------------------------------------------------
 # Load .cfg file based on APP_ENV
 # ---------------------------------------------------------------------------
-APP_ENV = os.getenv("APP_ENV", "dev").lower()
+APP_ENV = os.getenv("APP_ENV", "dev").strip().lower()
 
 _config_path = CONFIG_DIR / f"{APP_ENV}.cfg"
 if not _config_path.exists():
-    # Fallback: try dev.cfg if the requested env doesn't exist
-    _fallback = CONFIG_DIR / "dev.cfg"
-    if _fallback.exists():
-        _config_path = _fallback
-    else:
-        raise FileNotFoundError(
-            f"Config file not found: {_config_path.resolve()}\n"
-            f"Available: {list(CONFIG_DIR.glob('*.cfg'))}"
-        )
+    _available = sorted(p.name for p in CONFIG_DIR.glob("*.cfg"))
+    raise FileNotFoundError(
+        f"Config file not found for APP_ENV={APP_ENV!r}: {_config_path.resolve()}. "
+        f"Available configs: {_available}"
+    )
 
 _parser = configparser.ConfigParser()
 _read_ok = _parser.read(_config_path)
@@ -76,23 +79,21 @@ if not _read_ok:
     raise RuntimeError(f"Failed to parse: {_config_path}")
 
 
-def _get(section: str, key: str, env_prefix: str = "APP", fallback: str | None = None) -> str:
+def _get(section: str, key: str, env_prefix: str = "APP") -> str:
     """Return a config value — env var override takes priority."""
     env_var = f"{env_prefix}_{section}_{key}".upper()
     env_value = os.environ.get(env_var)
     if env_value is not None:
         return env_value
-    if fallback is not None:
-        return _parser.get(section, key, fallback=fallback)
     return _parser.get(section, key)
 
 
-def _get_int(section: str, key: str, fallback: int | None = None) -> int:
-    return int(_get(section, key, fallback=str(fallback) if fallback is not None else None))
+def _get_int(section: str, key: str) -> int:
+    return int(_get(section, key))
 
 
-def _get_float(section: str, key: str, fallback: float | None = None) -> float:
-    return float(_get(section, key, fallback=str(fallback) if fallback is not None else None))
+def _get_float(section: str, key: str) -> float:
+    return float(_get(section, key))
 
 
 def _get_bool(section: str, key: str) -> bool:
@@ -105,7 +106,6 @@ def _get_bool(section: str, key: str) -> bool:
 # Logging — read from .cfg, apply via logging_setup (now inside package)
 # ---------------------------------------------------------------------------
 LOG_DIR = SCRIPT_DIR / _get("logging", "log_dir")
-LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 # Import from within the package (no sys.path manipulation needed)
 from research_agent.logging_setup import setup_logging  # noqa: E402
@@ -122,49 +122,44 @@ setup_logging(
 # API Keys (secrets — always from env vars, never in .cfg)
 # ---------------------------------------------------------------------------
 
+
 def _require_env(key: str, friendly_name: str = "") -> str:
     """Get a required env var with a clear error message."""
-    val = os.getenv(key, "")
+    val = os.getenv(key, "").strip()
     if not val:
         msg = (
             f"Missing required environment variable: {key}"
             + (f" ({friendly_name})" if friendly_name else "")
             + "\nSet it in your .env file (local) or Railway dashboard (production)."
         )
-        # Print to stdout so Railway/cloud logs always show this,
-        # even if logging hasn't been configured yet.
         print(f"[CONFIG FATAL] {msg}", flush=True)
         raise RuntimeError(msg)
     return val
 
 
-OPENAI_API_KEY = _require_env("OPENAI_API_KEY", "OpenAI API key for embeddings")
-PINECONE_API_KEY = _require_env("PINECONE_API_KEY", "Pinecone API key")
-PINECONE_INDEX_NAME = _require_env("PINECONE_INDEX_NAME", "Pinecone index name")
-TELEGRAM_BOT_TOKEN = _require_env("TELEGRAM_API_KEY", "Telegram Bot API token")
+def _collect_tavily_keys() -> list[str]:
+    """Collect all configured TAVILY_API_KEY, TAVILY_API_KEY_2 .. TAVILY_API_KEY_6."""
+    keys: list[str] = []
+    first = os.environ.get("TAVILY_API_KEY", "").strip()
+    if first:
+        keys.append(first)
+    for i in range(2, 7):
+        key = os.environ.get(f"TAVILY_API_KEY_{i}", "").strip()
+        if key:
+            keys.append(key)
+    return keys
 
-TAVILY_API_KEYS: list[str] = []
-# Collect all TAVILY_API_KEY, TAVILY_API_KEY_2, ..., TAVILY_API_KEY_6
-_first = os.environ.get("TAVILY_API_KEY", "")
-if _first:
-    TAVILY_API_KEYS.append(_first)
-for _i in range(2, 7):
-    _key = os.environ.get(f"TAVILY_API_KEY_{_i}", "")
-    if _key:
-        TAVILY_API_KEYS.append(_key)
-if not TAVILY_API_KEYS:
-    raise RuntimeError(
-        "No TAVILY_API_KEY found — need at least one.\n"
-        "Set TAVILY_API_KEY in your .env file or Railway dashboard."
-    )
+
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+PINECONE_API_KEY = os.getenv("PINECONE_API_KEY", "")
+PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_API_KEY", "")
+TAVILY_API_KEYS: list[str] = _collect_tavily_keys()
 
 # Random string — set this in .env or we generate a default
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 if not WEBHOOK_SECRET:
-    import secrets
     WEBHOOK_SECRET = secrets.token_hex(32)
-    # Log warning so operator knows to set it explicitly
-    import logging
     logging.getLogger("research_agent.config").warning(
         "WEBHOOK_SECRET not set — generated a random one. "
         "Set WEBHOOK_SECRET env var for stable webhook auth."
@@ -179,17 +174,15 @@ OPUS_MODEL = _get("model", "opus_model")
 OPUS_THINKING_BUDGET = _get_int("model", "opus_thinking_budget")
 
 # ---------------------------------------------------------------------------
-# LLM API key — auto-detect provider from config, validate the right key
+# LLM API key — auto-detect provider from config, validate on startup
 # ---------------------------------------------------------------------------
-# init_chat_model reads these env vars automatically. We just validate early
-# so you get a clear error at startup instead of mid-request.
-
 _PROVIDER_KEY_MAP = {
     "google_genai": ("GOOGLE_API_KEY", "Google Gemini API key"),
     "gemini":       ("GOOGLE_API_KEY", "Google Gemini API key"),
     "anthropic":    ("ANTHROPIC_API_KEY", "Anthropic API key"),
     "openai":       ("OPENAI_API_KEY",    "OpenAI API key"),
 }
+
 
 def _validate_llm_key(model_string: str) -> None:
     """Check that the env var for the model's provider is set."""
@@ -198,12 +191,29 @@ def _validate_llm_key(model_string: str) -> None:
         env_var, friendly = _PROVIDER_KEY_MAP[provider]
         _require_env(env_var, f"{friendly} (needed by {model_string})")
 
-_validate_llm_key(CHAT_MODEL)
-_validate_llm_key(OPUS_MODEL)
+
+def validate_required_env() -> None:
+    """Validate that all required runtime environment variables are set."""
+    _require_env("OPENAI_API_KEY", "OpenAI API key for embeddings")
+    _require_env("PINECONE_API_KEY", "Pinecone API key")
+    _require_env("PINECONE_INDEX_NAME", "Pinecone index name")
+    _require_env("TELEGRAM_API_KEY", "Telegram Bot API token")
+    if not _collect_tavily_keys():
+        msg = (
+            "No TAVILY_API_KEY found — need at least one.\n"
+            "Set TAVILY_API_KEY in your .env file or Railway dashboard."
+        )
+        print(f"[CONFIG FATAL] {msg}", flush=True)
+        raise RuntimeError(msg)
+    _validate_llm_key(CHAT_MODEL)
+    _validate_llm_key(OPUS_MODEL)
+
 
 # ---------------------------------------------------------------------------
 # Agent defaults
 # ---------------------------------------------------------------------------
+_VALID_RETRIEVAL_STRATEGIES = {"chronological", "reranker", "hybrid"}
+
 USE_RERANKER = _get_bool("agent", "use_reranker")
 PINECONE_TOP_K = _get_int("agent", "pinecone_top_k")
 RERANKER_TOP_K = _get_int("agent", "reranker_top_k")
@@ -212,15 +222,25 @@ TAVILY_RESEARCH_POLL_INTERVAL = _get_int("agent", "tavily_research_poll_interval
 TAVILY_RESEARCH_MAX_WAIT = _get_int("agent", "tavily_research_max_wait")
 CONTEXT_WINDOW_SIZE = _get_int("agent", "context_window_size")
 SUMMARY_TRIGGER = _get_int("agent", "summary_trigger")
+if SUMMARY_TRIGGER < 2:
+    raise ValueError(f"Invalid summary_trigger {SUMMARY_TRIGGER!r}; must be >= 2.")
+
 RETRIEVAL_STRATEGY = _get("agent", "retrieval_strategy").strip().lower()
+if RETRIEVAL_STRATEGY not in _VALID_RETRIEVAL_STRATEGIES:
+    raise ValueError(
+        f"Invalid retrieval_strategy {RETRIEVAL_STRATEGY!r}; "
+        f"expected one of {sorted(_VALID_RETRIEVAL_STRATEGIES)}."
+    )
+
 DEFAULT_CUTOFF_MONTHS = _get_int("agent", "default_cutoff_months")
-RECENCY_HALF_LIFE_DAYS = _get_int("agent", "recency_half_life_days", fallback=180)
-RECENCY_BOOST_WEIGHT = _get_float("agent", "recency_boost_weight", fallback=0.15)
+RECENCY_HALF_LIFE_DAYS = _get_int("agent", "recency_half_life_days")
+RECENCY_BOOST_WEIGHT = _get_float("agent", "recency_boost_weight")
 
 # ---------------------------------------------------------------------------
 # Session DB
 # ---------------------------------------------------------------------------
-DB_PATH = SCRIPT_DIR / "sessions.db"
+_db_override = os.getenv("NAIRACLE_DB_PATH", "").strip()
+DB_PATH = Path(_db_override) if _db_override else SCRIPT_DIR / "sessions.db"
 
 # ---------------------------------------------------------------------------
 # Stock Price DB (PostgreSQL — Supabase / Neon / any Postgres)
@@ -230,10 +250,13 @@ DB_PATH = SCRIPT_DIR / "sessions.db"
 STOCK_DB_URL = os.getenv("DATABASE_URL", "")
 
 # ---------------------------------------------------------------------------
-# Server
+# CORS
 # ---------------------------------------------------------------------------
-# Railway injects PORT; default to 8000 for local dev
-PORT = int(os.getenv("PORT", "8000"))
+ALLOWED_ORIGINS: list[str] = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 # ---------------------------------------------------------------------------
 # LangSmith (read-only exports for agent.py)

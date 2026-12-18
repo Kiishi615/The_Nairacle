@@ -16,14 +16,21 @@ from langchain_core.prompts import ChatPromptTemplate
 
 from research_agent.config import CHAT_MODEL, CONTEXT_WINDOW_SIZE, SUMMARY_TRIGGER
 from research_agent.sessions import database as db
-from research_agent.sessions.models import Message, Session
+from research_agent.sessions.models import Session
+
+
+def _utcnow_iso() -> str:
+    """Return current UTC timestamp in fixed-width ISO-8601 microsecond format."""
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 # ---------------------------------------------------------------------------
-# LLM chains for summaries and titles
+# Lazy LLM chains for summaries and titles
 # ---------------------------------------------------------------------------
 
-_model = init_chat_model(CHAT_MODEL)
+_model = None
+_summary_chain = None
+_title_chain = None
 
 _summary_prompt = ChatPromptTemplate.from_messages([
     ("system",
@@ -34,7 +41,6 @@ _summary_prompt = ChatPromptTemplate.from_messages([
      "New messages:\n{new_messages}\n\n"
      "Updated summary:"),
 ])
-_summary_chain = _summary_prompt | _model | StrOutputParser()
 
 _title_prompt = ChatPromptTemplate.from_messages([
     ("system",
@@ -43,7 +49,27 @@ _title_prompt = ChatPromptTemplate.from_messages([
     ("human",
      "User asked: {user_msg}\n\nAssistant replied: {bot_reply}\n\nTitle:"),
 ])
-_title_chain = _title_prompt | _model | StrOutputParser()
+
+
+def _get_model():
+    global _model
+    if _model is None:
+        _model = init_chat_model(CHAT_MODEL)
+    return _model
+
+
+def _get_summary_chain():
+    global _summary_chain
+    if _summary_chain is None:
+        _summary_chain = _summary_prompt | _get_model() | StrOutputParser()
+    return _summary_chain
+
+
+def _get_title_chain():
+    global _title_chain
+    if _title_chain is None:
+        _title_chain = _title_prompt | _get_model() | StrOutputParser()
+    return _title_chain
 
 
 # ---------------------------------------------------------------------------
@@ -58,7 +84,7 @@ class SessionManager:
     async def get_active_session(self, user_id: int) -> Session | None:
         """Return the user's currently active session, or None."""
         row = await db.fetch_one(
-            "SELECT * FROM sessions WHERE user_id = ? AND is_active = TRUE",
+            "SELECT * FROM sessions WHERE user_id = ? AND is_active = 1",
             (user_id,),
         )
         if row is None:
@@ -66,11 +92,33 @@ class SessionManager:
         return self._row_to_session(row)
 
     async def get_or_create_active(self, user_id: int) -> Session:
-        """Load the active session or create a fresh one."""
-        session = await self.get_active_session(user_id)
-        if session is not None:
-            return session
-        return await self.create_session(user_id)
+        """Atomically load the active session or create a fresh one."""
+        async with db.transaction() as conn:
+            cursor = await conn.execute(
+                "SELECT * FROM sessions WHERE user_id = ? AND is_active = 1",
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+            if row is not None:
+                return self._row_to_session(dict(row))
+
+            session_id = str(uuid.uuid4())
+            now = datetime.now(timezone.utc)
+            now_iso = now.isoformat(timespec="microseconds")
+
+            await conn.execute(
+                "INSERT INTO sessions (id, user_id, is_active, created_at, updated_at) "
+                "VALUES (?, ?, 1, ?, ?)",
+                (session_id, user_id, now_iso, now_iso),
+            )
+
+        return Session(
+            id=session_id,
+            user_id=user_id,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
 
     async def load_session(self, session_id: str) -> Session | None:
         """Load a session by ID."""
@@ -84,11 +132,16 @@ class SessionManager:
     async def list_sessions(self, user_id: int,
                             page: int = 0, per_page: int = 10) -> list[dict]:
         """Paginated session list for the Mini App, newest first."""
+        if page < 0:
+            raise ValueError("page must be >= 0")
+        if per_page <= 0:
+            raise ValueError("per_page must be > 0")
+
         rows = await db.fetch_all(
             "SELECT s.*, "
             "  (SELECT COUNT(*) FROM messages WHERE session_id = s.id) AS msg_count, "
             "  (SELECT content FROM messages WHERE session_id = s.id "
-            "   ORDER BY created_at DESC LIMIT 1) AS last_message "
+            "   ORDER BY created_at DESC, id DESC LIMIT 1) AS last_message "
             "FROM sessions s "
             "WHERE s.user_id = ? "
             "ORDER BY s.updated_at DESC "
@@ -100,80 +153,89 @@ class SessionManager:
     # ── Write operations ─────────────────────────────────────────────────
 
     async def create_session(self, user_id: int) -> Session:
-        """Deactivate old session, create and activate a new one."""
-        await self._deactivate_all(user_id)
-
+        """Atomically deactivate old session, create and activate a new one."""
         session_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc)
+        now_iso = now.isoformat(timespec="microseconds")
 
-        await db.execute(
-            "INSERT INTO sessions (id, user_id, is_active, created_at, updated_at) "
-            "VALUES (?, ?, TRUE, ?, ?)",
-            (session_id, user_id, now, now),
-        )
+        async with db.transaction() as conn:
+            await self._deactivate_all(conn, user_id)
+            await conn.execute(
+                "INSERT INTO sessions (id, user_id, is_active, created_at, updated_at) "
+                "VALUES (?, ?, 1, ?, ?)",
+                (session_id, user_id, now_iso, now_iso),
+            )
 
         return Session(
             id=session_id,
             user_id=user_id,
             is_active=True,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=now,
+            updated_at=now,
         )
 
     async def switch_session(self, user_id: int, session_id: str):
-        """Deactivate current, activate *session_id*."""
-        await self._deactivate_all(user_id)
-        await db.execute(
-            "UPDATE sessions SET is_active = TRUE, updated_at = ? WHERE id = ?",
-            (datetime.now(timezone.utc), session_id),
-        )
+        """Atomically deactivate current session and activate *session_id*."""
+        now_iso = _utcnow_iso()
+        async with db.transaction() as conn:
+            await self._deactivate_all(conn, user_id)
+            await conn.execute(
+                "UPDATE sessions SET is_active = 1, updated_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (now_iso, session_id, user_id),
+            )
 
     async def rename_session(self, session_id: str, new_title: str):
         """Set a custom title."""
         await db.execute(
             "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
-            (new_title, datetime.now(timezone.utc), session_id),
+            (new_title, _utcnow_iso(), session_id),
         )
 
     async def clear_session(self, session_id: str):
-        """Wipe messages and summary but keep the session shell."""
-        await db.execute(
-            "DELETE FROM messages WHERE session_id = ?", (session_id,),
-        )
-        await db.execute(
-            "UPDATE sessions SET summary = '', updated_at = ? WHERE id = ?",
-            (datetime.now(timezone.utc), session_id),
-        )
+        """Atomically wipe messages and summary while keeping the session shell."""
+        now_iso = _utcnow_iso()
+        async with db.transaction() as conn:
+            await conn.execute(
+                "DELETE FROM messages WHERE session_id = ?",
+                (session_id,),
+            )
+            await conn.execute(
+                "UPDATE sessions SET summary = '', updated_at = ? WHERE id = ?",
+                (now_iso, session_id),
+            )
 
     async def delete_session(self, session_id: str):
-        """Fully remove a session and its messages."""
-        await db.execute(
-            "DELETE FROM messages WHERE session_id = ?", (session_id,),
-        )
-        await db.execute(
-            "DELETE FROM sessions WHERE id = ?", (session_id,),
-        )
+        """Atomically remove a session and its messages (via FK cascade)."""
+        async with db.transaction() as conn:
+            await conn.execute(
+                "DELETE FROM sessions WHERE id = ?",
+                (session_id,),
+            )
 
     # ── Message operations ───────────────────────────────────────────────
 
     async def add_message(self, session_id: str, role: str, content: str,
                           sources: list[dict] | None = None):
-        """Insert a message and touch the session's updated_at."""
+        """Atomically insert a message with UTC ISO timestamp and touch session updated_at."""
         sources_json = json.dumps(sources or [])
-        await db.execute(
-            "INSERT INTO messages (session_id, role, content, sources) "
-            "VALUES (?, ?, ?, ?)",
-            (session_id, role, content, sources_json),
-        )
-        await db.execute(
-            "UPDATE sessions SET updated_at = ? WHERE id = ?",
-            (datetime.now(timezone.utc), session_id),
-        )
+        now_iso = _utcnow_iso()
+        async with db.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO messages (session_id, role, content, sources, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (session_id, role, content, sources_json, now_iso),
+            )
+            await conn.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (now_iso, session_id),
+            )
 
     async def get_messages(self, session_id: str) -> list[dict]:
         """All messages in a session, oldest first."""
         return await db.fetch_all(
-            "SELECT * FROM messages WHERE session_id = ? ORDER BY created_at",
+            "SELECT * FROM messages WHERE session_id = ? "
+            "ORDER BY created_at ASC, id ASC",
             (session_id,),
         )
 
@@ -184,10 +246,9 @@ class SessionManager:
         rows = await db.fetch_all(
             "SELECT role, content FROM messages "
             "WHERE session_id = ? "
-            "ORDER BY created_at DESC LIMIT ?",
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
             (session_id, limit),
         )
-        # Reverse so oldest is first (chronological order)
         rows.reverse()
         return [{"role": r["role"], "content": r["content"]} for r in rows]
 
@@ -212,16 +273,16 @@ class SessionManager:
         """If the message count crosses a SUMMARY_TRIGGER boundary,
         generate a new rolling summary from the recent messages."""
         count = await self.get_message_count(session_id)
-        if count < SUMMARY_TRIGGER or count % (SUMMARY_TRIGGER // 2) != 0:
+        step = max(1, SUMMARY_TRIGGER // 2)
+        if count < SUMMARY_TRIGGER or count % step != 0:
             return
 
         old_summary = await self.get_summary(session_id)
 
-        # Grab the most recent batch of messages for summarisation
         recent = await db.fetch_all(
             "SELECT role, content FROM messages "
             "WHERE session_id = ? "
-            "ORDER BY created_at DESC LIMIT ?",
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
             (session_id, SUMMARY_TRIGGER),
         )
         recent.reverse()
@@ -232,7 +293,7 @@ class SessionManager:
             for m in recent
         )
 
-        summary = await _summary_chain.ainvoke({
+        summary = await _get_summary_chain().ainvoke({
             "old_summary": old_summary or "(none)",
             "new_messages": new_messages,
         })
@@ -249,7 +310,7 @@ class SessionManager:
         if session is None or session.title != "Untitled":
             return  # Already titled
 
-        title = await _title_chain.ainvoke({
+        title = await _get_title_chain().ainvoke({
             "user_msg": user_msg[:300],
             "bot_reply": bot_reply[:300],
         })
@@ -259,10 +320,11 @@ class SessionManager:
 
     # ── Internal helpers ─────────────────────────────────────────────────
 
-    async def _deactivate_all(self, user_id: int):
-        """Set is_active = 0 for all sessions belonging to *user_id*."""
-        await db.execute(
-            "UPDATE sessions SET is_active = FALSE WHERE user_id = ?",
+    @staticmethod
+    async def _deactivate_all(conn, user_id: int):
+        """Set is_active = 0 for all active sessions belonging to *user_id*."""
+        await conn.execute(
+            "UPDATE sessions SET is_active = 0 WHERE user_id = ? AND is_active = 1",
             (user_id,),
         )
 

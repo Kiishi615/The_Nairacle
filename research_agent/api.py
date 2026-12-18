@@ -11,9 +11,9 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from research_agent.auth import verify_telegram_auth
 from research_agent.sessions.manager import SessionManager
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api", tags=["mini-app"])
 sm = SessionManager()
 logger = logging.getLogger("research_agent.api")
 
-# Default timeout for agent.invoke() — prevents infinite hangs
+# Default timeout for agent calls — prevents infinite hangs
 _AGENT_TIMEOUT = 120  # seconds
 
 # Tool name → user-friendly label for streaming status indicators
@@ -36,7 +36,6 @@ _TOOL_LABELS = {
     "search_historic_stock_price": "Fetching historic prices",
     "compute_ema": "Computing EMA",
     "escalate_to_opus": "Deep analysis with Opus",
-    "send_telegram_message": "Sending Telegram message",
 }
 
 
@@ -45,15 +44,58 @@ _TOOL_LABELS = {
 # ---------------------------------------------------------------------------
 
 class RenameRequest(BaseModel):
-    title: str
+    title: str = Field(..., min_length=1, max_length=100)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _strip_title(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
 
 class MessageRequest(BaseModel):
-    content: str
+    content: str = Field(..., min_length=1, max_length=16000)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_content(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def extract_message_text(content) -> str:
+    """Normalize LLM message content (str or list of content blocks) to text."""
+    try:
+        from research_agent import agent as agent_mod
+    except ImportError:
+        agent_mod = None
+
+    fn = getattr(agent_mod, "extract_message_text", None) if agent_mod is not None else None
+    if callable(fn):
+        return fn(content)
+
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type", "text") == "text":
+                text = block.get("text", "")
+                if isinstance(text, str) and text:
+                    parts.append(text)
+        return "".join(parts)
+    return str(content)
+
 
 async def _verify_session_ownership(session_id: str, user_id: int):
     """Ensure the session belongs to the authenticated user."""
@@ -71,23 +113,32 @@ def _sse_event(event_type: str, data: dict) -> str:
     return f"event: {event_type}\ndata: {payload}\n\n"
 
 
-async def _build_agent_messages(session_id: str, user_content: str):
+async def build_agent_messages(
+    session_id: str,
+    user_content: str,
+    session_manager: SessionManager | None = None,
+) -> list[dict]:
     """Build the context + reformulated message list for the agent.
 
-    Shared by both the streaming and non-streaming endpoints.
+    Call BEFORE persisting the current user turn so the prompt is not duplicated.
+    Shared by the REST API, SSE stream, and Telegram webhook handler.
     """
     from research_agent.reformulator import reformulate
 
-    context_msgs = await sm.get_context_window(session_id)
-    summary = await sm.get_summary(session_id)
+    mgr = session_manager or sm
+    context_msgs = await mgr.get_context_window(session_id)
+    summary = await mgr.get_summary(session_id)
 
-    # Reformulate in a thread (sync function)
     try:
-        loop = asyncio.get_running_loop()
-        refined_query = await loop.run_in_executor(
-            None, lambda: reformulate(user_content, context_msgs, summary)
+        refined_query = await asyncio.to_thread(
+            reformulate, user_content, context_msgs, summary
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Reformulation failed for session %s: %s — using raw message",
+            session_id,
+            exc,
+        )
         refined_query = user_content
 
     messages_for_agent = []
@@ -103,6 +154,37 @@ async def _build_agent_messages(session_id: str, user_content: str):
     return messages_for_agent
 
 
+_build_agent_messages = build_agent_messages
+
+
+async def save_turn_and_summarize(
+    session_id: str,
+    user_content: str,
+    assistant_reply: str,
+    *,
+    user_saved: bool = False,
+    session_manager: SessionManager | None = None,
+) -> None:
+    """Persist turn messages, auto-title the first exchange, and update summary."""
+    mgr = session_manager or sm
+
+    if not user_saved:
+        await mgr.add_message(session_id, "user", user_content)
+    await mgr.add_message(session_id, "assistant", assistant_reply)
+
+    msg_count = await mgr.get_message_count(session_id)
+    if msg_count <= 2:
+        try:
+            await mgr.auto_title(session_id, user_content, assistant_reply)
+        except Exception as exc:
+            logger.warning("Auto-title failed for session %s: %s", session_id, exc)
+
+    try:
+        await mgr.maybe_update_summary(session_id)
+    except Exception as exc:
+        logger.warning("Summary update failed for session %s: %s", session_id, exc)
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -116,26 +198,19 @@ async def send_message(session_id: str, body: MessageRequest,
     # Verify ownership
     await _verify_session_ownership(session_id, user_id)
 
-    # 1. Save the user message
-    await sm.add_message(session_id, "user", body.content)
+    # 1. Build context BEFORE saving the current user turn to avoid duplication
+    messages_for_agent = await build_agent_messages(session_id, body.content)
 
-    # 2. Build messages
-    messages_for_agent = await _build_agent_messages(session_id, body.content)
+    # 2. Save the user message
+    await sm.add_message(session_id, "user", body.content)
 
     # 3. Run the research agent with timeout
     try:
-        loop = asyncio.get_running_loop()
         result = await asyncio.wait_for(
-            loop.run_in_executor(
-                None,
-                lambda: agent.invoke(
-                    {"messages": messages_for_agent},
-                    config={"configurable": {"thread_id": session_id}},
-                )
-            ),
+            asyncio.to_thread(agent.invoke, {"messages": messages_for_agent}),
             timeout=_AGENT_TIMEOUT,
         )
-        reply = result["messages"][-1].content
+        reply = extract_message_text(result["messages"][-1].content)
     except asyncio.TimeoutError:
         logger.error("Agent timed out after %ds for session %s", _AGENT_TIMEOUT, session_id)
         reply = "The research took too long. Try a more specific question."
@@ -144,19 +219,8 @@ async def send_message(session_id: str, body: MessageRequest,
         # Sanitize — don't leak internals to the client
         reply = "I encountered an error while researching. Please try again."
 
-    # 4. Save the assistant response
-    await sm.add_message(session_id, "assistant", reply)
-
-    # 5. Auto-title on first exchange
-    msg_count = await sm.get_message_count(session_id)
-    if msg_count <= 2:
-        try:
-            await sm.auto_title(session_id, body.content, reply)
-        except Exception:
-            pass
-
-    # 6. Maybe update summary
-    await sm.maybe_update_summary(session_id)
+    # 4. Save the assistant response, auto-title, and maybe summarize
+    await save_turn_and_summarize(session_id, body.content, reply, user_saved=True)
 
     return {
         "message": {
@@ -188,64 +252,55 @@ async def stream_message(session_id: str, body: MessageRequest,
     # Verify ownership (must happen before we return the StreamingResponse)
     await _verify_session_ownership(session_id, user_id)
 
+    # Build context BEFORE saving the current user turn to avoid duplication
+    messages_for_agent = await build_agent_messages(session_id, body.content)
+
     # Save the user message immediately
     await sm.add_message(session_id, "user", body.content)
-
-    # Build context
-    messages_for_agent = await _build_agent_messages(session_id, body.content)
 
     async def sse_generator():
         """Async generator that yields SSE events."""
         full_response = ""
 
         try:
-            async for event in agent.astream_events(
-                {"messages": messages_for_agent},
-                config={"configurable": {"thread_id": session_id}},
-                version="v2",
-            ):
-                kind = event.get("event", "")
-                meta = event.get("metadata", {})
+            async with asyncio.timeout(_AGENT_TIMEOUT):
+                async for event in agent.astream_events(
+                    {"messages": messages_for_agent},
+                    version="v2",
+                ):
+                    kind = event.get("event", "")
+                    meta = event.get("metadata", {})
 
-                # --- Token deltas from the final LLM response ----------------
-                if kind == "on_chat_model_stream":
-                    chunk = event.get("data", {}).get("chunk")
-                    if chunk and hasattr(chunk, "content") and chunk.content:
-                        # Only stream tokens from the model node, not from
-                        # internal tool-calling sub-chains.
-                        # create_agent (langchain v1.2+) uses "model";
-                        # legacy create_react_agent used "agent".
-                        node = meta.get("langgraph_node", "")
-                        if node in ("model", "agent"):
-                            content = chunk.content
-                            # Handle string content
-                            if isinstance(content, str) and content:
-                                full_response += content
-                                yield _sse_event("token", {"content": content})
-                            # Handle list content (some models return list of dicts)
-                            elif isinstance(content, list):
-                                for block in content:
-                                    if isinstance(block, dict) and block.get("type") == "text":
-                                        text = block.get("text", "")
-                                        if text:
-                                            full_response += text
-                                            yield _sse_event("token", {"content": text})
+                    # --- Token deltas from the final LLM response ----------------
+                    if kind == "on_chat_model_stream":
+                        chunk = event.get("data", {}).get("chunk")
+                        if chunk and hasattr(chunk, "content") and chunk.content:
+                            # Only stream tokens from the model node, not from
+                            # internal tool-calling sub-chains.
+                            # create_agent (langchain v1.2+) uses "model";
+                            # legacy create_react_agent used "agent".
+                            node = meta.get("langgraph_node", "")
+                            if node in ("model", "agent"):
+                                text = extract_message_text(chunk.content)
+                                if text:
+                                    full_response += text
+                                    yield _sse_event("token", {"content": text})
 
-                # --- Tool lifecycle ------------------------------------------
-                elif kind == "on_tool_start":
-                    tool_name = event.get("name", "unknown")
-                    label = _TOOL_LABELS.get(tool_name, f"Running {tool_name}")
-                    yield _sse_event("tool_start", {
-                        "tool": tool_name,
-                        "label": label,
-                    })
+                    # --- Tool lifecycle ------------------------------------------
+                    elif kind == "on_tool_start":
+                        tool_name = event.get("name", "unknown")
+                        label = _TOOL_LABELS.get(tool_name, f"Running {tool_name}")
+                        yield _sse_event("tool_start", {
+                            "tool": tool_name,
+                            "label": label,
+                        })
 
-                elif kind == "on_tool_end":
-                    tool_name = event.get("name", "unknown")
-                    yield _sse_event("tool_end", {"tool": tool_name})
+                    elif kind == "on_tool_end":
+                        tool_name = event.get("name", "unknown")
+                        yield _sse_event("tool_end", {"tool": tool_name})
 
         except asyncio.TimeoutError:
-            logger.error("Stream timed out for session %s", session_id)
+            logger.error("Stream timed out after %ds for session %s", _AGENT_TIMEOUT, session_id)
             yield _sse_event("error", {
                 "message": "The research took too long. Try a more specific question."
             })
@@ -258,45 +313,14 @@ async def stream_message(session_id: str, body: MessageRequest,
             })
             full_response = full_response or "I encountered an error while researching. Please try again."
 
-        # --- Finalize --------------------------------------------------------
-        # If no tokens were streamed (e.g. model node name changed, or the
-        # agent returned a direct message without streaming), try to
-        # extract the actual response from the agent's checkpoint state.
-        if not full_response:
-            try:
-                state = await agent.aget_state(
-                    config={"configurable": {"thread_id": session_id}}
-                )
-                last_msg = state.values.get("messages", [])[-1]
-                if hasattr(last_msg, "content") and last_msg.content:
-                    full_response = last_msg.content
-                    logger.info(
-                        "Recovered response from agent state for session %s",
-                        session_id,
-                    )
-            except Exception as fallback_err:
-                logger.warning(
-                    "Failed to recover response from state: %s", fallback_err
-                )
-
         if not full_response:
             full_response = "I wasn't able to generate a response. Please try again."
 
         yield _sse_event("done", {"content": full_response})
 
-        # Save the complete response to the session
-        await sm.add_message(session_id, "assistant", full_response)
-
-        # Auto-title on first exchange
-        msg_count = await sm.get_message_count(session_id)
-        if msg_count <= 2:
-            try:
-                await sm.auto_title(session_id, body.content, full_response)
-            except Exception:
-                pass
-
-        # Maybe update summary
-        await sm.maybe_update_summary(session_id)
+        await save_turn_and_summarize(
+            session_id, body.content, full_response, user_saved=True
+        )
 
     return StreamingResponse(
         sse_generator(),
@@ -310,7 +334,7 @@ async def stream_message(session_id: str, body: MessageRequest,
 
 
 @router.get("/sessions")
-async def list_sessions(page: int = 0,
+async def list_sessions(page: int = Query(0, ge=0),
                         user_id: int = Depends(verify_telegram_auth)):
     """Return a paginated list of the user's sessions."""
     sessions = await sm.list_sessions(user_id, page=page)

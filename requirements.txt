@@ -18,7 +18,6 @@ langchain-openai==1.1.7
 langchain-pinecone==0.2.13
 
 # Stock data
-tradingview-screener==3.0.0
 psycopg2-binary==2.9.12
 
 # Existing dependencies

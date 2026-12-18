@@ -3,12 +3,14 @@ Query Reformulator — makes the agent conversational.
 
 Rewrites vague follow-up messages into standalone questions before
 they hit the agent. Resolves pronouns ("What about their dividends?"
-→ "What are Zenith Bank's dividend payments?") using conversation context.
-
-Pattern borrowed from doc_assistant.py's reformulation chain.
+-> "What are Zenith Bank's dividend payments?") using conversation context.
 """
 
+from __future__ import annotations
+
 import logging
+import threading
+from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.output_parsers import StrOutputParser
@@ -19,13 +21,7 @@ from research_agent.config import CHAT_MODEL
 logger = logging.getLogger("research_agent.reformulator")
 
 # ---------------------------------------------------------------------------
-# Model — same as the agent
-# ---------------------------------------------------------------------------
-
-model = init_chat_model(CHAT_MODEL)
-
-# ---------------------------------------------------------------------------
-# Reformulation Chain
+# Reformulation Prompt & Lazy Chain
 # ---------------------------------------------------------------------------
 
 reformulation_prompt = ChatPromptTemplate.from_messages([
@@ -42,11 +38,26 @@ reformulation_prompt = ChatPromptTemplate.from_messages([
      "Standalone question:"),
 ])
 
-reformulation_chain = reformulation_prompt | model | StrOutputParser()
+_reformulation_chain: Any = None
+_chain_lock = threading.Lock()
 
 
-def reformulate(question: str, recent_messages: list[dict],
-                summary: str = "") -> str:
+def _get_reformulation_chain() -> Any:
+    """Lazily initialize and cache the reformulation LLM chain."""
+    global _reformulation_chain
+    if _reformulation_chain is None:
+        with _chain_lock:
+            if _reformulation_chain is None:
+                model = init_chat_model(CHAT_MODEL)
+                _reformulation_chain = reformulation_prompt | model | StrOutputParser()
+    return _reformulation_chain
+
+
+def reformulate(
+    question: str,
+    recent_messages: list[dict[str, Any]],
+    summary: str = "",
+) -> str:
     """Rewrite *question* as a standalone query using conversation context.
 
     Args:
@@ -58,18 +69,17 @@ def reformulate(question: str, recent_messages: list[dict],
         A standalone question string suitable for vector search / agent input.
         Falls back to the original question on any error.
     """
-    # If no context exists, the question is already standalone
     if not recent_messages and not summary:
         return question
 
     try:
-        # Format recent messages for the prompt
         formatted = "\n".join(
             f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'][:200]}"
-            for m in recent_messages[-10:]   # last 10 for reformulation context
+            for m in recent_messages[-10:]
         )
 
-        result = reformulation_chain.invoke({
+        chain = _get_reformulation_chain()
+        result = chain.invoke({
             "question": question,
             "recent_messages": formatted,
             "summary": summary or "(none)",

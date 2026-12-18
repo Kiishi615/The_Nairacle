@@ -32,3 +32,22 @@
 **/values.dev.yaml
 LICENSE
 README.md
+
+# Local databases (including SQLite WAL/SHM/journal files), logs, tests, docs, and dev/agent artifacts
+*.db
+**/*.db
+*.db-*
+**/*.db-*
+**/logs
+**/*.log
+tests/
+.agents/
+.pytest_cache/
+**/.pytest_cache
+.benchmarks/
+.mcp.json
+AGENTS.md
+delete_me.py
+docs/
+VIOLATIONS.md
+ARCHITECTURE.md

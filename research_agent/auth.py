@@ -10,21 +10,22 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import time
 from urllib.parse import unquote
 
 from fastapi import HTTPException, Request
 
-from research_agent.config import TELEGRAM_BOT_TOKEN
+from research_agent import config
 
 logger = logging.getLogger("research_agent.auth")
 
-# Explicitly check APP_ENV — default is "dev" for local testing
-_APP_ENV = os.getenv("APP_ENV", "dev").lower()
-_IS_DEV = _APP_ENV == "dev"
 
-if _IS_DEV:
+def _is_dev() -> bool:
+    """Return True when the application is running in dev mode."""
+    return (getattr(config, "APP_ENV", "dev") or "").lower() == "dev"
+
+
+if _is_dev():
     logger.warning(
         "AUTH: Running in dev mode (APP_ENV=dev). "
         "Auth bypasses are enabled — do NOT use this in production."
@@ -43,7 +44,7 @@ def validate_init_data(init_data_str: str, bot_token: str,
     Returns:
         Parsed user dict (id, first_name, etc.) or None if invalid.
     """
-    if not init_data_str:
+    if not init_data_str or not bot_token:
         return None
 
     try:
@@ -85,7 +86,8 @@ def validate_init_data(init_data_str: str, bot_token: str,
         user = json.loads(user_str)
         return user
 
-    except Exception:
+    except Exception as exc:
+        logger.warning("Failed to validate Telegram initData: %s", exc)
         return None
 
 
@@ -95,36 +97,33 @@ async def verify_telegram_auth(request: Request) -> int:
     Reads the X-Telegram-Init-Data header, validates the HMAC signature,
     and returns the authenticated user's Telegram ID.
 
-    In dev mode (APP_ENV=dev), if validation fails or no header is
-    provided, falls back to extracting the user ID from raw init data
-    or returns a fixed dev user ID (12345).
+    In dev mode (APP_ENV=dev), allows X-Anonymous-User-Id, raw initData
+    user extraction, or a fixed dev user ID (12345).
 
     Raises:
-        HTTPException 401 if validation fails (production only).
+        HTTPException 401 if validation fails (non-dev environments).
     """
     init_data = request.headers.get("X-Telegram-Init-Data", "")
 
     # No init data at all
     if not init_data:
-        # Fallback to anonymous web user if X-Anonymous-User-Id is present
-        anon_id_str = request.headers.get("X-Anonymous-User-Id", "")
-        if anon_id_str:
-            try:
-                return int(anon_id_str)
-            except ValueError:
-                pass
-
-        if _IS_DEV:
+        if _is_dev():
+            anon_id_str = request.headers.get("X-Anonymous-User-Id", "")
+            if anon_id_str:
+                try:
+                    return int(anon_id_str)
+                except ValueError:
+                    logger.warning("Invalid X-Anonymous-User-Id header: %r", anon_id_str)
             return 12345  # Fixed dev user ID for local browser testing
         raise HTTPException(status_code=401, detail="Missing Telegram auth")
 
     # Try proper HMAC validation first
-    user = validate_init_data(init_data, TELEGRAM_BOT_TOKEN)
+    user = validate_init_data(init_data, config.TELEGRAM_BOT_TOKEN)
     if user and "id" in user:
         return user["id"]
 
     # Validation failed — in dev mode, try to extract user ID from raw data
-    if _IS_DEV:
+    if _is_dev():
         try:
             params = dict(
                 item.split("=", 1) for item in init_data.split("&") if "=" in item
@@ -133,8 +132,8 @@ async def verify_telegram_auth(request: Request) -> int:
             user_data = json.loads(user_str)
             if "id" in user_data:
                 return user_data["id"]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to parse raw Telegram initData in dev mode: %s", exc)
         return 12345  # Final fallback for dev
 
     raise HTTPException(status_code=401, detail="Invalid Telegram auth")

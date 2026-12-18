@@ -16,12 +16,12 @@ Run with ngrok for dev:
 """
 
 import asyncio
+import hmac
 import logging
-import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Header, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from telegram import Update
@@ -32,14 +32,20 @@ from telegram.ext import (
     filters,
 )
 
+from research_agent import config
 from research_agent.agent import agent
-from research_agent.api import router as api_router
+from research_agent.api import (
+    build_agent_messages,
+    extract_message_text,
+    router as api_router,
+    save_turn_and_summarize,
+)
 from research_agent.config import (
     MINI_APP_DIR,
     TELEGRAM_BOT_TOKEN,
     WEBHOOK_SECRET,
 )
-from research_agent.reformulator import reformulate
+from research_agent.sessions import database as db_mod
 from research_agent.sessions.database import init_db
 from research_agent.sessions.manager import SessionManager
 
@@ -115,43 +121,21 @@ async def handle_message(update: Update, context):
     # 1. Session
     session = await sm.get_or_create_active(user_id)
 
-    # 2. Context
-    context_msgs = await sm.get_context_window(session.id)
-    summary = await sm.get_summary(session.id)
+    # 2. Build context + reformulated question BEFORE persisting this user turn
+    messages_for_agent = await build_agent_messages(
+        session.id, user_msg, session_manager=sm
+    )
 
-    # 3. Reformulate (make vague follow-ups standalone)
-    try:
-        standalone_q = await asyncio.to_thread(
-            reformulate, user_msg, context_msgs, summary
-        )
-    except Exception as exc:
-        logger.warning("Reformulation failed: %s — using raw message", exc)
-        standalone_q = user_msg
-
-    # 4. Run agent
-    thread_config = {"configurable": {"thread_id": session.id}}
-
-    # Build the messages list: context + the reformulated question
-    messages_for_agent = []
-    if summary:
-        messages_for_agent.append({
-            "role": "system",
-            "content": f"Conversation summary so far: {summary}",
-        })
-    for m in context_msgs:
-        messages_for_agent.append(m)
-    messages_for_agent.append({"role": "user", "content": standalone_q})
-
+    # 3. Run agent
     try:
         response = await asyncio.wait_for(
             asyncio.to_thread(
                 agent.invoke,
                 {"messages": messages_for_agent},
-                config=thread_config,
             ),
             timeout=_AGENT_TIMEOUT,
         )
-        bot_reply = response["messages"][-1].content
+        bot_reply = extract_message_text(response["messages"][-1].content)
     except asyncio.TimeoutError:
         logger.error("Agent timed out after %ds", _AGENT_TIMEOUT)
         bot_reply = (
@@ -165,17 +149,10 @@ async def handle_message(update: Update, context):
             "Please try again."
         )
 
-    # 5. Save messages
-    await sm.add_message(session.id, "user", user_msg)
-    await sm.add_message(session.id, "assistant", bot_reply)
-
-    # 6. Auto-title on first exchange
-    msg_count = await sm.get_message_count(session.id)
-    if msg_count == 2:   # first user + first assistant
-        await sm.auto_title(session.id, user_msg, bot_reply)
-
-    # 7. Maybe update summary
-    await sm.maybe_update_summary(session.id)
+    # 4. Save messages, auto-title, and maybe update summary
+    await save_turn_and_summarize(
+        session.id, user_msg, bot_reply, user_saved=False, session_manager=sm
+    )
 
     # 8. Reply
     # Telegram has a 4096 char limit — split at whitespace boundaries
@@ -211,6 +188,10 @@ async def lifespan(app: FastAPI):
     """Initialise the Telegram bot and database on startup."""
     # Force a startup banner to stdout so Railway always shows something
     print("[STARTUP] Nairametrics Research Agent starting…", flush=True)
+
+    # 0. Validate required runtime environment variables when supported
+    if hasattr(config, "validate_required_env"):
+        config.validate_required_env()
 
     # 1. Init database
     try:
@@ -264,8 +245,8 @@ async def lifespan(app: FastAPI):
         try:
             await bot_app.stop()
             await bot_app.shutdown()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Error stopping Telegram bot during shutdown: %s", exc)
     logger.info("Telegram bot stopped.")
 
 
@@ -278,12 +259,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — the Mini App WebView may need this
+# CORS — restrict to configured origins, methods, and headers
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=getattr(config, "ALLOWED_ORIGINS", []),
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Telegram-Init-Data", "X-Anonymous-User-Id"],
 )
 
 # Mount Mini App API
@@ -307,22 +288,48 @@ async def root():
     return RedirectResponse(url="/app/")
 
 
+async def _is_db_healthy() -> bool:
+    """Return True if the SQLite database responds to a health query."""
+    try:
+        if hasattr(db_mod, "check_db_health"):
+            return bool(await db_mod.check_db_health())
+        return (await db_mod.fetch_scalar("SELECT 1")) == 1
+    except Exception as exc:
+        logger.warning("Database health check failed: %s", exc)
+        return False
+
+
 @app.get("/health")
 async def health():
     """Health check for Railway / UptimeRobot keep-alive pings."""
     bot_ok = getattr(app.state, "bot_app", None) is not None
-    return {"status": "ok", "bot": "connected" if bot_ok else "unavailable"}
+    bot_status = "connected" if bot_ok else "unavailable"
+    db_ok = await _is_db_healthy()
+    if not db_ok:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "db": "unavailable",
+                "bot": bot_status,
+            },
+        )
+    return {"status": "ok", "db": "ok", "bot": bot_status}
 
 
 @app.post("/webhook")
 async def webhook(
     request: Request,
-    x_telegram_bot_api_secret_token: str = Header(None),
+    x_telegram_bot_api_secret_token: str | None = Header(None),
 ):
     """Receive Telegram updates via webhook."""
 
-    # Verify the secret token
-    if x_telegram_bot_api_secret_token != WEBHOOK_SECRET:
+    # Verify the secret token in constant time
+    if (
+        not x_telegram_bot_api_secret_token
+        or not WEBHOOK_SECRET
+        or not hmac.compare_digest(x_telegram_bot_api_secret_token, WEBHOOK_SECRET)
+    ):
         raise HTTPException(status_code=403, detail="Invalid secret token")
 
     # Guard: bot must be initialised

@@ -1,125 +1,248 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-  <meta name="theme-color" content="#170C2C"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <meta name="theme-color" content="#0D1414" id="meta-theme-color"/>
   <title>Nairacle — Nigerian Markets Intelligence</title>
-  <link rel="stylesheet" href="style.css"/>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="icon" type="image/webp" href="nairacle-avatar.webp"/>
+  <script>
+    (function(){
+      try {
+        var saved = localStorage.getItem("nairacle_theme_v1");
+        var tgScheme = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.colorScheme;
+        var sysLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+        var theme = (saved === "light" || saved === "dark") ? saved : (tgScheme === "light" || (!tgScheme && sysLight) ? "light" : "dark");
+        document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.getElementById("meta-theme-color");
+        if (meta) meta.setAttribute("content", theme === "light" ? "#EAECE9" : "#0D1414");
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css?v=12"/>
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="vendor/marked.min.js"></script>
+  <script defer src="vendor/purify.min.js"></script>
+  <script defer src="app.js?v=12"></script>
 </head>
 <body>
 <div id="app" class="app">
 
-  <!-- BG -->
-  <div class="app-bg">
-    <img src="background.jpg" alt="" class="app-bg__img"/>
-    <div class="app-bg__overlay"></div>
+  <!-- Calm living studio-light backdrop (dark velvet-jade / light pearl-stone mirror) -->
+  <div class="app-bg" aria-hidden="true">
+    <img src="bg-dark.webp" alt="" class="app-bg__img app-bg__img--dark"/>
+    <img src="bg-light.webp" alt="" class="app-bg__img app-bg__img--light"/>
   </div>
 
-  <!-- Main App Menu Button (Fixed Top Left) -->
-  <button id="btn-menu" class="btn-menu nebula-glass">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 6h18M3 12h18M3 18h18" stroke="#F0F0F0" stroke-width="2" stroke-linecap="round"/></svg>
-  </button>
+  <!-- Mobile drawer backdrop -->
+  <div id="sidebar-overlay" class="sidebar-overlay" aria-hidden="true"></div>
 
-  <!-- Mobile overlay -->
-  <div id="sidebar-overlay" class="sidebar-overlay"></div>
-
-  <!-- ========== SIDEBAR ========== -->
-  <aside id="sidebar" class="sidebar">
-    <!-- Logo + Brand -->
-    <div class="sidebar__logo">
-      <img src="profile-photo.png" alt="Nairacle" class="sidebar__logo-img"/>
-      <span class="sidebar__brand">Nairacle</span>
-    </div>
-
-    <!-- New Chat -->
-    <div class="sidebar__new-chat-wrap">
-      <button id="btn-new-chat" class="btn-new-chat nebula-gradient">
-        <svg width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M15.5247 3.105c1.876.001 3.727.427 5.414 1.246a12.4 12.4 0 0 1 4.33 3.481 12.4 12.4 0 0 1 2.378 5.021c.404 1.831.387 3.731-.048 5.555a12.4 12.4 0 0 1-2.851 5.029 12.4 12.4 0 0 1-4.39 3.405 12.4 12.4 0 0 1-5.433 1.151 12.4 12.4 0 0 1-5.393-1.333l-.188-.1-5.659 1.413a.78.78 0 0 1-.934-.791l.022-.129 1.413-5.657-.098-.187A12.3 12.3 0 0 1 3.155 16.655L3.116 16.062 3.105 15.525c0-3.294 1.309-6.453 3.638-8.782a12.42 12.42 0 0 1 8.782-3.638z" fill="#F0F0F0"/></svg>
-        <span>New Chat</span>
+  <!-- ========== SIDEBAR (Quiet Perplexity/ChatGPT rail, zero heavy boxes) ========== -->
+  <aside id="sidebar" class="sidebar liquid-sidebar" aria-label="Research sessions">
+    <div class="sidebar__header">
+      <div class="sidebar__brand-wrap">
+        <span class="nairacle-mascot nairacle-mascot--sm" data-mascot-role="idle" aria-hidden="true">
+          <img src="nairacle-no-eyes.webp" alt="" width="32" height="32"/>
+          <svg viewBox="0 0 100 100" focusable="false">
+            <ellipse class="mascot-eye" data-side="l" cx="37" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
+            <circle class="mascot-cl" data-side="l" cx="36.2" cy="29.2" r="1.1" fill="#FFFFFF"/>
+            <ellipse class="mascot-eye" data-side="r" cx="61.6" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
+            <circle class="mascot-cl" data-side="r" cx="60.8" cy="29.2" r="1.1" fill="#FFFFFF"/>
+          </svg>
+        </span>
+        <span class="sidebar__brand">Nairacle</span>
+      </div>
+      <button type="button" id="btn-sidebar-close" class="icon-btn sidebar__close" aria-label="Close sessions drawer">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+          <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+        </svg>
       </button>
     </div>
 
-    <!-- Recent -->
-    <div class="sidebar__nav" id="sidebar-nav">
-      <div class="sidebar__section-head">
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M13.584 2.717a10.9 10.9 0 0 1 4.737 1.09 10.9 10.9 0 0 1 3.693 2.846 10.9 10.9 0 0 1 2.194 4.176.68.68 0 0 1-1.282.44 10.1 10.1 0 0 0-1.82-3.64c-.727-1-1.676-1.81-2.784-2.356a9.5 9.5 0 0 0-3.523-1.034 9.5 9.5 0 0 0-3.71.387 9.5 9.5 0 0 0-3.15 1.89H8.83a.68.68 0 0 1 0 1.358H4.754a.68.68 0 0 1-.68-.68V4.754a.68.68 0 0 1 1.36 0v1.641A10.9 10.9 0 0 1 13.584 2.717zM12.226 10.188v5.434h4.754a.68.68 0 0 0 0-1.359h-3.396v-4.075a.68.68 0 0 0-1.358 0z" fill="#F0F0F0"/></svg>
-        <span>Recent</span>
-      </div>
-      <div class="sidebar__recent-list" id="session-list">
-        <div class="sidebar__empty">No sessions yet</div>
-      </div>
+    <div class="sidebar__new-chat-wrap">
+      <button type="button" id="btn-new-chat" class="btn-new-chat">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+          <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>New chat</span>
+      </button>
     </div>
 
-
+    <nav class="sidebar__nav" id="sidebar-nav" aria-label="Recent chats">
+      <div class="sidebar__section-head">
+        <h2 class="sidebar__section-title">History</h2>
+        <span id="session-count" class="sidebar__count" aria-live="polite"></span>
+      </div>
+      <div class="sidebar__recent-list" id="session-list">
+        <div class="sidebar__empty">Loading chats...</div>
+      </div>
+    </nav>
   </aside>
 
   <!-- ========== MAIN ========== -->
-  <main class="main">
+  <main class="main main--welcome" id="main-content">
 
-
-
-    <!-- Welcome (visible when no messages) -->
-    <div id="welcome" class="welcome">
-      <div class="welcome__logo-wrap">
-        <div class="welcome__glow"></div>
-        <img src="profile-photo.png" alt="" class="welcome__logo"/>
+    <!-- Borderless quiet header (Fey / Perplexity / ChatGPT restraint) -->
+    <header class="topbar">
+      <div class="topbar__left">
+        <button type="button" id="btn-menu" class="icon-btn btn-menu" aria-label="Toggle navigation sidebar" aria-expanded="false" aria-controls="sidebar">
+          <svg class="icon-sidebar" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.65"/>
+            <path d="M9 4v16" stroke="currentColor" stroke-width="1.65"/>
+          </svg>
+          <svg class="icon-menu" width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-close" width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <div class="topbar__title-group">
+          <span id="thread-title" class="topbar__title"></span>
+        </div>
       </div>
-      <h1 class="welcome__title">Your Nigerian Markets Co-Pilot</h1>
-      <p class="welcome__sub">I am The Nairacle. Ask me about stocks, banking, economic policy, or any financial topic in Nigeria.</p>
 
-      <div class="welcome__cards">
-        <button class="suggestion-card nebula-card" data-q="Analyse the top-performing stocks on NGX today">
-          <div class="suggestion-card__head">
-            <div class="suggestion-card__icon nebula-icon-bg"><svg width="25" height="25" viewBox="0 0 25 25" fill="none"><path d="M15.853 4.499a.58.58 0 0 0-1.142.074l-6.113 15.894a.58.58 0 0 0 1.142.074L15.853 4.5zM7.122 7.482a.58.58 0 0 0-.933.863L3.862 12.226l3.325 3.881a.58.58 0 0 0-.929.753L2.592 12.626a.58.58 0 0 1 0-.797l3.668-4.28a.58.58 0 0 1 .862-.067zM17.33 17.582a.58.58 0 0 0 .862.067l3.668-4.28a.58.58 0 0 0 0-.797l-3.668-4.28a.58.58 0 0 0-.929.754l3.328 3.88-3.328 3.88a.58.58 0 0 0 .067.776z" fill="#F0F0F0"/></svg></div>
-            <span>NGX Analysis</span>
-          </div>
-          <p>"Show me the top gainers and losers on the NGX today..."</p>
+      <div class="topbar__right">
+        <button type="button" id="btn-theme" class="icon-btn btn-theme" aria-label="Switch to light mode">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.65"/>
+            <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M20.2 14.4A8.5 8.5 0 0 1 9.6 3.8a8.5 8.5 0 1 0 10.6 10.6Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
         </button>
-        <button class="suggestion-card nebula-card" data-q="What is the current CBN monetary policy stance?">
-          <div class="suggestion-card__head">
-            <div class="suggestion-card__icon nebula-icon-bg"><svg width="25" height="25" viewBox="0 0 25 25" fill="none"><path d="M3.668 12.226a8.558 8.558 0 1 1 17.116 0 8.558 8.558 0 0 1-17.116 0zm8.558-9.78a9.78 9.78 0 1 0 0 19.561 9.78 9.78 0 0 0 0-19.56zM7.454 9.072l3.988 1.812a4.28 4.28 0 0 1 1.92 1.92l1.812 3.988 1.812-3.988a4.28 4.28 0 0 0-1.92-1.92L7.454 9.072z" fill="#F0F0F0"/></svg></div>
-            <span>CBN Policy</span>
-          </div>
-          <p>"Explain the latest CBN interest rate decision..."</p>
+        <button type="button" id="btn-info" class="icon-btn" aria-label="About Nairacle data coverage" aria-expanded="false" aria-controls="info-panel">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.65"/>
+            <path d="M12 10.5v5.5M12 7.5h.01" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          </svg>
         </button>
-        <button class="suggestion-card nebula-card" data-q="Give me the current USD to NGN exchange rate analysis">
-          <div class="suggestion-card__head">
-            <div class="suggestion-card__icon nebula-icon-bg"><svg width="25" height="25" viewBox="0 0 25 25" fill="none"><path d="M6.969 4.827a4.9 4.9 0 0 1 5.257-1.223 4.9 4.9 0 0 1 5.257 1.223l.153.767.496.099a4.3 4.3 0 0 1 3.652 3.234v.242a4.3 4.3 0 0 1-.984 2.488 4.9 4.9 0 0 1 1.74 3.456 4.9 4.9 0 0 1-3.118 4.772l-.045.226a5.6 5.6 0 0 1-9.72 0l-.045-.226A5.6 5.6 0 0 1 2.475 15.472a4.9 4.9 0 0 1 1.74-3.456A4.3 4.3 0 0 1 3.668 8.927v-.242a4.3 4.3 0 0 1 3.652-3.234l.496-.1.153-.524z" fill="#F0F0F0"/></svg></div>
-            <span>FX Rates</span>
-          </div>
-          <p>"What is driving the Naira exchange rate today..."</p>
+      </div>
+    </header>
+
+    <!-- Floating coverage disclosure -->
+    <section id="info-panel" class="info-panel liquid-panel" aria-label="Coverage and disclaimer" hidden>
+      <div class="info-panel__head">
+        <h2 class="info-panel__title">Coverage &amp; Sources</h2>
+        <button type="button" id="btn-info-close" class="icon-btn icon-btn--sm" aria-label="Close coverage details">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <p class="info-panel__body">
+        Nairacle researches Nigerian Exchange (NGX) equities, Central Bank of Nigeria (CBN) policy, USD/NGN FX flows, and Nigerian macro data using live market and news tools.
+      </p>
+      <p class="info-panel__note">
+        For market research only — not investment advice. Verify execution prices with your broker or NGX feed.
+      </p>
+    </section>
+
+    <!-- Honest error banner -->
+    <div id="error-banner" class="error-banner liquid-error" role="alert" hidden>
+      <div class="error-banner__body">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.75"/>
+          <path d="M12 8v5M12 16h.01" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+        </svg>
+        <span id="error-banner-text" class="error-banner__text"></span>
+      </div>
+      <div class="error-banner__actions">
+        <button type="button" id="btn-error-retry" class="btn-inline" hidden>Retry</button>
+        <button type="button" id="btn-error-dismiss" class="icon-btn icon-btn--sm" aria-label="Dismiss error">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+          </svg>
         </button>
       </div>
     </div>
 
-    <!-- Messages area -->
-    <div id="chat-area" class="chat-area" style="display:none;">
+    <!-- Calm, bare Welcome Hero (Blinking Nairacle mascot + quiet prompt headline) -->
+    <section id="welcome" class="welcome" aria-label="Start research">
+      <div class="welcome__header">
+        <div class="nairacle-mascot nairacle-mascot--hero welcome__mascot" data-mascot-role="idle" role="img" aria-label="Nairacle mascot">
+          <img src="nairacle-no-eyes.webp" alt="" width="128" height="128"/>
+          <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+            <ellipse class="mascot-eye" data-side="l" cx="37" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
+            <circle class="mascot-cl" data-side="l" cx="36.2" cy="29.2" r="1.1" fill="#FFFFFF"/>
+            <ellipse class="mascot-eye" data-side="r" cx="61.6" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
+            <circle class="mascot-cl" data-side="r" cx="60.8" cy="29.2" r="1.1" fill="#FFFFFF"/>
+          </svg>
+        </div>
+        <h1 class="welcome__title">What are we researching?</h1>
+      </div>
+    </section>
+
+    <!-- Chat area -->
+    <div id="chat-area" class="chat-area" role="log" aria-live="polite" aria-relevant="additions" style="display:none;">
+      <div id="chat-loading" class="chat-loading" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Loading conversation...</span>
+      </div>
       <div id="messages" class="messages"></div>
-      <!-- Typing indicator -->
+
+      <!-- Fallback indicator -->
       <div id="typing" class="msg msg--ai" style="display:none;">
-        <div class="msg__avatar-wrap nebula-icon-bg">
-          <img src="profile-photo.png" alt="Thinking" class="msg__avatar-img"/>
+        <div class="msg__avatar-wrap" aria-hidden="true">
+          <span class="nairacle-mascot nairacle-mascot--sm is-thinking" data-mascot-role="thinking">
+            <img src="nairacle-no-eyes.webp" alt="" width="34" height="34"/>
+            <svg viewBox="0 0 100 100" focusable="false">
+              <ellipse class="mascot-eye" data-side="l" cx="37" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
+              <circle class="mascot-cl" data-side="l" cx="36.2" cy="29.2" r="1.1" fill="#FFFFFF"/>
+              <ellipse class="mascot-eye" data-side="r" cx="61.6" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
+              <circle class="mascot-cl" data-side="r" cx="60.8" cy="29.2" r="1.1" fill="#FFFFFF"/>
+            </svg>
+          </span>
         </div>
-        <div class="msg__bubble nebula-card msg__bubble--ai">
-          <div class="typing-dots"><span></span><span></span><span></span></div>
+        <div class="msg__bubble msg__bubble--ai">
+          <div class="thinking-status" role="status"><span class="spinner" aria-hidden="true"></span><span>Researching markets...</span></div>
         </div>
       </div>
     </div>
 
-    <!-- Input -->
-    <div class="input-wrap">
-      <div class="input-box nebula-input">
-        <textarea id="msg-input" placeholder="Ask Nairacle anything..." rows="1"></textarea>
-        <button id="btn-send" class="btn-send nebula-gradient" disabled>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3.998 2.459a.58.58 0 0 1 .629-.07l17.465 8.733a.58.58 0 0 1 0 1.042L4.627 20.897a.58.58 0 0 1-.823-.671l2.29-8.583L3.804 3.061a.58.58 0 0 1 .194-.602zM7.142 12.226l-1.88 7.051 15.268-7.634L5.262 4.01l1.88 7.051h7.704a.58.58 0 1 1 0 1.165H7.142z" fill="#F0F0F0"/></svg>
+    <!-- Screen-reader live status -->
+    <div id="sr-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Signature Liquid-Glass Composer (Spacious Perplexity vessel on welcome, sleek floating dock in chat) -->
+    <footer class="input-wrap">
+      <div class="input-box liquid-input">
+        <label class="sr-only" for="msg-input">Ask Nairacle about Nigerian markets</label>
+        <textarea id="msg-input" placeholder="Ask about NGX, CBN rates, or FX..." rows="1"></textarea>
+        <div class="input-box__bar">
+          <div class="input-box__actions">
+            <button type="button" id="btn-stop" class="btn-stop" aria-label="Stop response" hidden>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>
+              </svg>
+            </button>
+            <button type="button" id="btn-send" class="btn-send" aria-label="Send message" disabled>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <p class="composer-disclaimer">For market research only — not investment advice.</p>
+    </footer>
+
+    <!-- Quiet, compact Perplexity-style starter prompt chips (zero heavy dashboard box) -->
+    <section id="welcome-dock" class="welcome-dock" aria-label="Suggested prompts">
+      <div class="prompt-chips">
+        <button type="button" class="suggestion-card prompt-chip liquid-chip" data-q="Top gainers on the NGX today">
+          <span class="suggestion-card__prompt">Top gainers on the NGX today</span>
+        </button>
+        <button type="button" class="suggestion-card prompt-chip liquid-chip" data-q="Latest CBN interest rate decision">
+          <span class="suggestion-card__prompt">Latest CBN interest rate decision</span>
+        </button>
+        <button type="button" class="suggestion-card prompt-chip liquid-chip" data-q="What is driving USD/NGN today">
+          <span class="suggestion-card__prompt">What is driving USD/NGN today</span>
         </button>
       </div>
-    </div>
+    </section>
+
   </main>
 </div>
-<script src="app.js?v=2"></script>
 </body>
 </html>

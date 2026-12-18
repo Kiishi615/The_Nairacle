@@ -9,26 +9,29 @@ pinned: false
 
 # Nairacle Research Agent
 
-A Nigerian financial research agent powered by LangChain, Anthropic Claude, Pinecone, and Tavily. Provides an intelligent Telegram Mini App interface for researching Nigerian markets, banking, economy, stock prices, and policy.
+A Nigerian financial research agent powered by LangChain, Google Gemini (configurable to Anthropic Claude or OpenAI), Pinecone, and Tavily. Provides an intelligent Telegram Mini App interface for researching Nigerian markets, banking, economy, stock prices, and policy.
 
 ## Architecture
 
 ```
 research_agent/
-├── agent.py          # LangGraph agent with 9 tools
+├── agent.py          # LangGraph agent wiring (8 tools) + escalation
+├── retrieval.py      # Date parsing, recency boost & Pinecone KB search
+├── stock_data.py     # Ticker lookup, live/historic prices & EMA
+├── tavily_pool.py    # Thread-safe Tavily key pool, web & deep search
 ├── api.py            # FastAPI REST + SSE streaming endpoints
 ├── auth.py           # Telegram Mini App HMAC auth
 ├── config.py         # Centralised configuration
 ├── main.py           # FastAPI entry point + Telegram webhook
 ├── reformulator.py   # Query reformulation chain
-├── reranker.py       # Cross-encoder reranker
+├── reranker.py       # Pinecone Inference reranker
 ├── logging_setup.py  # Structured logging
 ├── nigerian_stocks.json
 ├── configs/
 │   ├── dev.cfg
 │   └── prod.cfg
 ├── sessions/
-│   ├── database.py   # SQLite async helpers
+│   ├── database.py   # SQLite async helpers (WAL + transactions)
 │   ├── manager.py    # Session CRUD + summaries
 │   └── models.py     # Dataclasses
 └── app/              # Telegram Mini App frontend
@@ -52,7 +55,8 @@ In the Railway dashboard, add these variables:
 | Variable | Description |
 |----------|-------------|
 | `APP_ENV` | `prod` |
-| `ANTHROPIC_API_KEY` | Anthropic API key |
+| `GOOGLE_API_KEY` | Google Gemini API key (default `chat_model` / `opus_model` in `dev.cfg` and `prod.cfg` use `google_genai:gemini-*`) |
+| `ANTHROPIC_API_KEY` | *(optional)* Anthropic API key, required only if overriding models to `anthropic:*` |
 | `OPENAI_API_KEY` | OpenAI API key (for embeddings) |
 | `PINECONE_API_KEY` | Pinecone API key |
 | `PINECONE_INDEX_NAME` | Pinecone index name |
@@ -60,12 +64,16 @@ In the Railway dashboard, add these variables:
 | `TAVILY_API_KEY` | Tavily API key (at least one) |
 | `TAVILY_API_KEY_2` … `_6` | Optional additional Tavily keys |
 | `DATABASE_URL` | PostgreSQL connection string (Supabase/Neon) |
+| `NAIRACLE_DB_PATH` | Path to the SQLite session database (in production, mount a persistent volume e.g. `/data` and set `NAIRACLE_DB_PATH=/data/sessions.db` so sessions survive redeploys) |
+| `ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins for the API and Mini App (defaults to empty) |
 | `WEBHOOK_SECRET` | Random string for Telegram webhook auth |
 | `LANGSMITH_API_KEY` | *(optional)* LangSmith tracing key |
 | `LANGCHAIN_TRACING_V2` | *(optional)* `true` to enable tracing |
 | `LANGCHAIN_PROJECT` | *(optional)* LangSmith project name |
 
 > **Note:** Railway automatically provides `PORT`. Do NOT set it manually.
+>
+> **Persistent storage:** By default, sessions are stored in `research_agent/sessions.db` inside the container filesystem, which is ephemeral on redeploy. Mount a persistent volume and point `NAIRACLE_DB_PATH` to a file on that volume for production durability.
 
 ### 3. Deploy
 
@@ -86,7 +94,7 @@ https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook?url=https://<your-railwa
 
 ```bash
 # Install dependencies
-pip install -r research_agent/requirements.txt
+pip install -r requirements.txt
 
 # Create .env with your API keys
 cp .env.example .env
@@ -101,7 +109,7 @@ APP_ENV=dev uvicorn research_agent.main:app --reload --port 8000
 # Build
 docker build -t nairacle-agent .
 
-# Run
-docker run -p 8000:8000 --env-file .env nairacle-agent
+# Run (Dockerfile defaults to PORT=7860; pass PORT=8000 to match local port 8000)
+docker run -p 8000:8000 -e PORT=8000 --env-file .env nairacle-agent
 ```
 
