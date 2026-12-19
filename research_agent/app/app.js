@@ -1582,22 +1582,20 @@
     live.activityLogEl.appendChild(step);
   }
 
-  const START_ACTIVITY_LABEL =
-    "Whoever asks the way does not get lost. You have asked well.";
+  const START_ACTIVITY_LABEL = "Whoever asks the way does not get lost.";
   const RETRY_ACTIVITY_LABEL =
-    "When the king's palace burns, the new one is finer. Trying again.";
+    "When the king's palace burns, the new one is finer — trying again.";
   const NAIRA_ACTIVITY_LABEL =
-    "The naira has many moods. Let me find out which one it woke up with.";
-  const CBN_ACTIVITY_LABEL = "The CBN has spoken. Let me interpret.";
+    "The naira has many moods — checking which one it woke up with.";
+  const CBN_ACTIVITY_LABEL = "The CBN has spoken — interpreting the move.";
 
   const SYNTHESIS_ACTIVITY_LABELS = [
-    "Many stars cannot do the work of one moon. Putting it all together.",
-    "Your own palm does not deceive you. Checking my figures again.",
+    "Many stars cannot do the work of one moon — putting it all together.",
+    "Your own palm does not deceive you — double-checking the figures.",
     "Gently, gently, the pig's snout enters the fence.",
-    "Let the numbers speak first. Then I will speak.",
-    "The pot that will taste pepper must first feel the fire. Thinking deeply.",
+    "Numbers speak first, then I speak.",
+    "The pot that will taste pepper must first feel the fire — thinking deeply.",
     "We look at where we slipped, not only where we fell.",
-    "When an elder stumbles, he looks back to see what tripped him. I am checking history.",
   ];
 
   let activityTurnCounter = 0;
@@ -1676,7 +1674,7 @@
       case "tool_start": {
         const label =
           (data && (data.label || data.tool)) ||
-          "Let me hear what the market is saying today.";
+          "Listening to what the market is saying today.";
         cb.onTool(label);
         live.activeStepLabel = label;
         if (live.activityEl) live.activityEl.hidden = false;

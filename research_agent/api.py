@@ -78,31 +78,32 @@ _CBN_RE = re.compile(
 )
 
 _KB_PROVERBS = (
-    "There is more than one road to the market. Let me check them all.",
-    "One tree does not make a forest. Let me gather more sources.",
-    "Even the market woman checks yesterday's price before she calls today's.",
+    "More than one road to the market — checking them all.",
+    "One tree does not make a forest — gathering more sources.",
+    "Even the market woman checks yesterday's price before calling today's.",
 )
 
-_WEB_PROVERBS = (
-    "Let me hear what the market is saying today.",
-    "There is more than one road to the market. Let me check them all.",
-    "One tree does not make a forest. Let me gather more sources.",
+_WEB_TEMPLATES = (
+    'Listening to what the market is saying on "{q}"',
+    'More than one road to the market — searching the web for "{q}"',
+    'One tree does not make a forest — gathering live sources on "{q}"',
 )
 
-_NUMBERS_PROVERBS = (
-    "The crab watches its head with its own eyes. I am watching the numbers.",
-    "Let the numbers speak first. Then I will speak.",
+_WEB_FALLBACKS = (
+    "Listening to what the market is saying today.",
+    "More than one road to the market — checking live sources.",
+    "One tree does not make a forest — gathering live sources.",
 )
 
-_HISTORY_PROVERBS = (
-    "When an elder stumbles, he looks back to see what tripped him. I am checking history.",
-    "Even the market woman checks yesterday's price before she calls today's.",
-    "We look at where we slipped, not only where we fell.",
+_HISTORY_TEMPLATES = (
+    "An elder looks back to see what tripped him — checking {target}",
+    "Even the market woman checks yesterday's price — pulling {target}",
+    "We look at where we slipped, not only where we fell — tracing {target}",
 )
 
-_DEEP_PROVERB = "The pot that will taste pepper must first feel the fire. Thinking deeply."
-_NAIRA_PROVERB = "The naira has many moods. Let me find out which one it woke up with."
-_CBN_PROVERB = "The CBN has spoken. Let me interpret."
+_DEEP_PROVERB = "The pot that will taste pepper must first feel the fire — thinking deeply."
+_NAIRA_PROVERB = "The naira has many moods — checking which one it woke up with."
+_CBN_PROVERB = "The CBN has spoken — interpreting the move."
 
 
 def _pick_phrase(options: tuple[str, ...], seed: str) -> str:
@@ -110,16 +111,16 @@ def _pick_phrase(options: tuple[str, ...], seed: str) -> str:
     return options[idx]
 
 
-def _topic_proverb(text: str) -> str | None:
+def _topic_proverb(text: str, *, include_query: bool = False) -> str | None:
     if _CBN_RE.search(text):
-        return _CBN_PROVERB
+        return f'The CBN has spoken — checking "{text}"' if include_query and text else _CBN_PROVERB
     if _NAIRA_FX_RE.search(text):
-        return _NAIRA_PROVERB
+        return f'The naira has many moods — checking "{text}"' if include_query and text else _NAIRA_PROVERB
     return None
 
 
 def _describe_tool_start(tool_name: str, tool_input: object) -> str:
-    """Build a Yoruba-proverb live activity label from tool name and arguments."""
+    """Pair tight Yoruba proverbs with what the active tool is actually doing."""
     args: dict = {}
     if isinstance(tool_input, dict):
         args = tool_input
@@ -135,28 +136,62 @@ def _describe_tool_start(tool_name: str, tool_input: object) -> str:
 
     if tool_name == "search_knowledge_base":
         q = _clip_phrase(args.get("query", ""))
-        return _topic_proverb(q) or _pick_phrase(_KB_PROVERBS, q or tool_name)
+        return _topic_proverb(q, include_query=False) or _pick_phrase(_KB_PROVERBS, q or tool_name)
 
     if tool_name == "search_the_internet":
         q = _clip_phrase(args.get("query", ""))
-        return _topic_proverb(q) or _pick_phrase(_WEB_PROVERBS, q or tool_name)
+        topic = _topic_proverb(q, include_query=True)
+        if topic:
+            return topic
+        if q:
+            return _pick_phrase(_WEB_TEMPLATES, q).format(q=q)
+        return _WEB_FALLBACKS[0]
 
-    if tool_name in ("deep_market_research", "escalate_to_opus"):
+    if tool_name == "deep_market_research":
         focus = _clip_phrase(args.get("sub_topic") or args.get("query", ""))
-        return _topic_proverb(focus) or _DEEP_PROVERB
+        topic = _topic_proverb(focus, include_query=True)
+        if topic:
+            return topic
+        if focus:
+            return f'The pot that will taste pepper must first feel the fire — digging into "{focus}"'
+        return _DEEP_PROVERB
 
-    if tool_name in ("lookup_nigerian_ticker", "search_stock_price", "compute_ema"):
-        seed = _clip_phrase(
-            args.get("ticker") or args.get("stock_name") or args.get("search_term") or tool_name,
-            40,
-        )
-        return _pick_phrase(_NUMBERS_PROVERBS, seed)
+    if tool_name == "escalate_to_opus":
+        return _DEEP_PROVERB
+
+    if tool_name == "lookup_nigerian_ticker":
+        term = _clip_phrase(args.get("search_term", ""), 40)
+        if term:
+            return f'Numbers speak first, then I speak — locating "{term}" on the NGX'
+        return "Numbers speak first, then I speak — locating NGX ticker"
+
+    if tool_name == "search_stock_price":
+        ticker = _clip_phrase(args.get("ticker", ""), 30)
+        if ticker:
+            return f"The crab watches its head with its own eyes — watching {ticker} numbers"
+        return "The crab watches its head with its own eyes — watching the numbers"
 
     if tool_name == "search_historic_stock_price":
-        seed = _clip_phrase(args.get("stock_name", ""), 36) + str(args.get("start_date") or "")
-        return _pick_phrase(_HISTORY_PROVERBS, seed or tool_name)
+        stock = _clip_phrase(args.get("stock_name", ""), 36)
+        start = str(args.get("start_date") or "").strip()
+        end = str(args.get("end_date") or "").strip()
+        if stock and start and end:
+            target = f"{stock} history ({start} to {end})"
+        elif stock and start:
+            target = f"{stock} on {start}"
+        elif stock:
+            target = f"{stock} history"
+        else:
+            target = "price history"
+        return _pick_phrase(_HISTORY_TEMPLATES, stock + start or tool_name).format(target=target)
 
-    return _TOOL_LABELS.get(tool_name, "Let me hear what the market is saying today.")
+    if tool_name == "compute_ema":
+        stock = _clip_phrase(args.get("stock_name", ""), 36)
+        if stock:
+            return f"Numbers speak first, then I speak — computing {stock} EMA"
+        return "Numbers speak first, then I speak — computing EMA"
+
+    return _TOOL_LABELS.get(tool_name, "Listening to what the market is saying today.")
 
 
 def _tool_output_text(output: object) -> str:

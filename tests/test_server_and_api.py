@@ -586,15 +586,16 @@ def test_stream_message_emits_and_persists_knowledge_base_and_web_sources(
     tool_starts = [data for name, data in events if name == "tool_start"]
     assert "Nairametrics" not in tool_starts[0]["label"]
     assert tool_starts[0]["label"] in api_mod._KB_PROVERBS
-    assert tool_starts[1]["label"] == "The CBN has spoken. Let me interpret."
+    assert tool_starts[1]["label"] == 'The CBN has spoken — checking "CBN MPR decision"'
     assert (
         api_mod._describe_tool_start("search_the_internet", {"query": "USD/NGN rate today"})
-        == "The naira has many moods. Let me find out which one it woke up with."
+        == 'The naira has many moods — checking "USD/NGN rate today"'
     )
-    assert (
-        api_mod._describe_tool_start("search_historic_stock_price", {"stock_name": "GTCO"})
-        in api_mod._HISTORY_PROVERBS
-    )
+    hist_label = api_mod._describe_tool_start("search_historic_stock_price", {"stock_name": "GTCO"})
+    assert "GTCO history" in hist_label
+    assert "Let me" not in hist_label and "I am" not in hist_label
+    quote_label = api_mod._describe_tool_start("search_stock_price", {"ticker": "NSENG:UBA"})
+    assert "watching NSENG:UBA numbers" in quote_label
 
     tool_ends = [data for name, data in events if name == "tool_end"]
     assert tool_ends[0]["sources"] == [{"label": "Knowledge base"}]
