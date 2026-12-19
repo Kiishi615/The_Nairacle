@@ -88,6 +88,9 @@
   --accent-on: #0D1414;
   --accent-text: #86E2C0;
   --focus-ring: rgba(134, 226, 192, 0.26);
+  --cowrie-body: #F3EEE1;
+  --cowrie-rim: #86E2C0;
+  --cowrie-slit: #0E2B22;
 
   --text-primary: #F2F6F5;
   --text-secondary: #C4D2CE;
@@ -167,6 +170,9 @@
   --accent-on: #F5F7F5;
   --accent-text: #0B6B3F;
   --focus-ring: rgba(11, 107, 63, 0.2);
+  --cowrie-body: #F2E8D0;
+  --cowrie-rim: #0B6B3F;
+  --cowrie-slit: #0B6B3F;
 
   --text-primary: #141D1A;
   --text-secondary: #3E4D47;
@@ -1435,65 +1441,171 @@ a.source-chip--link:focus-visible {
   }
 }
 
-/* 3D orbital bouncing spheres rotating between XY and XZ planes */
-.orbital-loader {
+/* 3-cowrie choreographed loader: triangle orbit/breathe -> 3D cast flip -> row wave -> sequential 3D coin flips */
+.cowrie-loader {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 20px;
+  width: 30px;
+  height: 26px;
   flex-shrink: 0;
-  perspective: 96px;
+  perspective: 120px;
 }
 
-.orbital-plane {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+.cowrie-group {
+  position: relative;
+  width: 30px;
+  height: 26px;
   transform-style: preserve-3d;
   will-change: transform;
-  animation: orbitalPlaneTilt 2600ms var(--ease-in-out) infinite;
+  animation: cowrieGroupChoreo 5600ms var(--ease-in-out) infinite;
 }
 
-.orbital-ball {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 30%, #ffffff 0%, var(--accent-text) 55%, var(--accent-text) 100%);
+.cowrie-node {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8.5px;
+  height: 11px;
+  margin-left: -4.25px;
+  margin-top: -5.5px;
+  transform-style: preserve-3d;
   will-change: transform, opacity;
-  animation: orbitalBallBounce 1100ms var(--ease-in-out) infinite;
 }
 
-.orbital-ball:nth-child(2) {
-  animation-delay: 140ms;
+.cowrie-node--1 {
+  animation: cowrieNode1 5600ms var(--ease-in-out) infinite;
 }
 
-.orbital-ball:nth-child(3) {
-  animation-delay: 280ms;
+.cowrie-node--2 {
+  animation: cowrieNode2 5600ms var(--ease-in-out) infinite;
 }
 
-@keyframes orbitalPlaneTilt {
-  0%, 100% {
-    transform: rotateX(0deg) rotateY(0deg);
+.cowrie-node--3 {
+  animation: cowrieNode3 5600ms var(--ease-in-out) infinite;
+}
+
+.cowrie-shell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.cowrie-shell__body {
+  fill: var(--cowrie-body);
+  stroke: var(--cowrie-rim);
+  stroke-width: 1.5;
+}
+
+.cowrie-shell__slit {
+  fill: var(--cowrie-slit);
+}
+
+.cowrie-shell__teeth {
+  stroke: var(--cowrie-slit);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  fill: none;
+}
+
+@keyframes cowrieGroupChoreo {
+  0% {
+    transform: rotateZ(0deg) rotateX(0deg);
   }
-  35% {
-    transform: rotateX(68deg) rotateY(22deg);
+  10% {
+    transform: rotateZ(60deg) rotateX(0deg);
   }
-  65% {
-    transform: rotateX(68deg) rotateY(-22deg);
+  20% {
+    transform: rotateZ(120deg) rotateX(0deg);
+  }
+  32%, 82% {
+    transform: rotateZ(180deg) rotateX(180deg);
+  }
+  100% {
+    transform: rotateZ(360deg) rotateX(360deg);
   }
 }
 
-@keyframes orbitalBallBounce {
-  0%, 100% {
-    transform: translate3d(0, 3px, -2px) scale(0.86);
-    opacity: 0.55;
+@keyframes cowrieNode1 {
+  0% {
+    transform: translate3d(0px, -7.2px, 0) rotateY(0deg) scale(1);
   }
-  45% {
-    transform: translate3d(0, -4.5px, 3.5px) scale(1.12);
-    opacity: 1;
+  10% {
+    transform: translate3d(0px, -3.5px, 0) rotateY(0deg) scale(0.92);
+  }
+  20%, 32% {
+    transform: translate3d(0px, -7.2px, 0) rotateY(0deg) scale(1);
+  }
+  38% {
+    transform: translate3d(9.5px, 0px, 0) rotateY(0deg) scale(1);
+  }
+  44% {
+    transform: translate3d(9.5px, -3.5px, 0) rotateY(0deg) scale(1);
+  }
+  51% {
+    transform: translate3d(9.5px, 3.5px, 0) rotateY(0deg) scale(1);
+  }
+  58% {
+    transform: translate3d(9.5px, 0px, 0) rotateY(0deg) scale(1);
+  }
+  68%, 82% {
+    transform: translate3d(9.5px, 0px, 0) rotateY(180deg) scale(1);
+  }
+  100% {
+    transform: translate3d(0px, -7.2px, 0) rotateY(360deg) scale(1);
+  }
+}
+
+@keyframes cowrieNode2 {
+  0% {
+    transform: translate3d(-6.4px, 4.4px, 0) rotateY(0deg) scale(1);
+  }
+  10% {
+    transform: translate3d(-3.2px, 2.2px, 0) rotateY(0deg) scale(0.92);
+  }
+  20%, 32% {
+    transform: translate3d(-6.4px, 4.4px, 0) rotateY(0deg) scale(1);
+  }
+  38%, 64% {
+    transform: translate3d(0px, 0px, 0) rotateY(0deg) scale(1);
+  }
+  74%, 82% {
+    transform: translate3d(0px, 0px, 0) rotateY(180deg) scale(1);
+  }
+  100% {
+    transform: translate3d(-6.4px, 4.4px, 0) rotateY(360deg) scale(1);
+  }
+}
+
+@keyframes cowrieNode3 {
+  0% {
+    transform: translate3d(6.4px, 4.4px, 0) rotateY(0deg) scale(1);
+  }
+  10% {
+    transform: translate3d(3.2px, 2.2px, 0) rotateY(0deg) scale(0.92);
+  }
+  20%, 32% {
+    transform: translate3d(6.4px, 4.4px, 0) rotateY(0deg) scale(1);
+  }
+  38% {
+    transform: translate3d(-9.5px, 0px, 0) rotateY(0deg) scale(1);
+  }
+  44% {
+    transform: translate3d(-9.5px, 3.5px, 0) rotateY(0deg) scale(1);
+  }
+  51% {
+    transform: translate3d(-9.5px, -3.5px, 0) rotateY(0deg) scale(1);
+  }
+  58%, 70% {
+    transform: translate3d(-9.5px, 0px, 0) rotateY(0deg) scale(1);
+  }
+  80%, 82% {
+    transform: translate3d(-9.5px, 0px, 0) rotateY(180deg) scale(1);
+  }
+  100% {
+    transform: translate3d(6.4px, 4.4px, 0) rotateY(360deg) scale(1);
   }
 }
 
@@ -1759,14 +1871,27 @@ a.source-chip--link:focus-visible {
     animation: none;
   }
 
-  .orbital-plane {
+  .cowrie-group {
     animation: none;
     transform: none;
   }
 
-  .orbital-ball {
-    animation: orbitalReducedPulse 1600ms ease-in-out infinite;
-    transform: none;
+  .cowrie-node {
+    animation: cowrieReducedPulse 1600ms ease-in-out infinite;
+  }
+
+  .cowrie-node--1 {
+    transform: translate3d(0px, -6.5px, 0);
+  }
+
+  .cowrie-node--2 {
+    transform: translate3d(-6px, 4px, 0);
+    animation-delay: 240ms;
+  }
+
+  .cowrie-node--3 {
+    transform: translate3d(6px, 4px, 0);
+    animation-delay: 480ms;
   }
 
   .research-activity__label,
@@ -1774,9 +1899,9 @@ a.source-chip--link:focus-visible {
     animation: none;
   }
 
-  @keyframes orbitalReducedPulse {
+  @keyframes cowrieReducedPulse {
     0%, 100% {
-      opacity: 0.35;
+      opacity: 0.4;
     }
     50% {
       opacity: 1;

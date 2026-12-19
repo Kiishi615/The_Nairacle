@@ -90,6 +90,8 @@ def test_html_security_accessibility_and_card_integrity():
     assert 'id="sr-status"' in html
     assert 'id="error-banner"' in html
     assert 'id="btn-stop"' in html
+    assert 'class="cowrie-loader"' in html
+    assert 'class="cowrie-shell"' in html
 
     # Every suggestion card's visible prompt must match data-q and contain no block tags
     cards = re.findall(
@@ -119,9 +121,10 @@ def test_css_craft_motion_and_wcag_aa_contrast():
     assert "@media (hover: hover) and (pointer: fine)" in css
     assert ":focus-visible" in css
     assert "tabular-nums" in css
-    assert ".orbital-loader" in css
-    assert "orbitalPlaneTilt" in css
-    assert "orbitalReducedPulse" in css
+    assert ".cowrie-loader" in css
+    assert "cowrieGroupChoreo" in css
+    assert "cowrieNode1" in css
+    assert "cowrieReducedPulse" in css
 
     dark_block = css.split('[data-theme="light"]', 1)[0]
     light_block = css.split('[data-theme="light"]', 1)[1].split("*, *::before", 1)[0]

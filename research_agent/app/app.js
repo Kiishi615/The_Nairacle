@@ -1493,13 +1493,20 @@
   /* ------------------------------------------------------------------ */
   /* SSE Live Bubble Helpers                                            */
   /* ------------------------------------------------------------------ */
-  function orbitalLoaderMarkup() {
+  const COWRIE_SVG =
+    '<svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false">' +
+    '<path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/>' +
+    '<path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/>' +
+    '<path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/>' +
+    "</svg>";
+
+  function cowrieLoaderMarkup() {
     return (
-      '<span class="orbital-loader" aria-hidden="true">' +
-      '<span class="orbital-plane">' +
-      '<span class="orbital-ball"></span>' +
-      '<span class="orbital-ball"></span>' +
-      '<span class="orbital-ball"></span>' +
+      '<span class="cowrie-loader" aria-hidden="true">' +
+      '<span class="cowrie-group">' +
+      '<span class="cowrie-node cowrie-node--1">' + COWRIE_SVG + "</span>" +
+      '<span class="cowrie-node cowrie-node--2">' + COWRIE_SVG + "</span>" +
+      '<span class="cowrie-node cowrie-node--3">' + COWRIE_SVG + "</span>" +
       "</span></span>"
     );
   }
@@ -1558,7 +1565,7 @@
       '<div class="msg__bubble msg__bubble--ai">' +
       '<div class="research-activity" role="status">' +
       '<div class="research-activity__current">' +
-      orbitalLoaderMarkup() +
+      cowrieLoaderMarkup() +
       '<span class="research-activity__label">' + esc(initialLabel) + "</span>" +
       "</div>" +
       '<div class="research-activity__log" hidden></div>' +

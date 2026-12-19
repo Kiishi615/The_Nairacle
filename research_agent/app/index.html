@@ -19,11 +19,11 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=13"/>
+  <link rel="stylesheet" href="style.css?v=14"/>
   <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
   <script defer src="vendor/marked.min.js"></script>
   <script defer src="vendor/purify.min.js"></script>
-  <script defer src="app.js?v=13"></script>
+  <script defer src="app.js?v=14"></script>
 </head>
 <body>
 <div id="app" class="app">
@@ -176,7 +176,7 @@
     <!-- Chat area -->
     <div id="chat-area" class="chat-area" role="log" aria-live="polite" aria-relevant="additions" style="display:none;">
       <div id="chat-loading" class="chat-loading" hidden>
-        <span class="orbital-loader" aria-hidden="true"><span class="orbital-plane"><span class="orbital-ball"></span><span class="orbital-ball"></span><span class="orbital-ball"></span></span></span>
+        <span class="cowrie-loader" aria-hidden="true"><span class="cowrie-group"><span class="cowrie-node cowrie-node--1"><svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false"><path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/><path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/><path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/></svg></span><span class="cowrie-node cowrie-node--2"><svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false"><path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/><path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/><path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/></svg></span><span class="cowrie-node cowrie-node--3"><svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false"><path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/><path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/><path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/></svg></span></span></span>
         <span>Loading conversation...</span>
       </div>
       <div id="messages" class="messages"></div>
@@ -197,8 +197,8 @@
         <div class="msg__bubble msg__bubble--ai">
           <div class="research-activity" role="status">
             <div class="research-activity__current">
-              <span class="orbital-loader" aria-hidden="true"><span class="orbital-plane"><span class="orbital-ball"></span><span class="orbital-ball"></span><span class="orbital-ball"></span></span></span>
-              <span class="research-activity__label">Reviewing your question</span>
+              <span class="cowrie-loader" aria-hidden="true"><span class="cowrie-group"><span class="cowrie-node cowrie-node--1"><svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false"><path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/><path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/><path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/></svg></span><span class="cowrie-node cowrie-node--2"><svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false"><path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/><path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/><path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/></svg></span><span class="cowrie-node cowrie-node--3"><svg class="cowrie-shell" viewBox="0 0 18 24" aria-hidden="true" focusable="false"><path class="cowrie-shell__body" d="M9 1.2C14.2 1.2 16.8 6 16.8 12C16.8 18 14.2 22.8 9 22.8C3.8 22.8 1.2 18 1.2 12C1.2 6 3.8 1.2 9 1.2Z"/><path class="cowrie-shell__slit" d="M9 4.4C7.7 9 7.7 15 9 19.6C10.3 15 10.3 9 9 4.4Z"/><path class="cowrie-shell__teeth" d="M5.4 8.5H12.6M4.9 12H13.1M5.4 15.5H12.6"/></svg></span></span></span>
+              <span class="research-activity__label">Mapping your question</span>
             </div>
           </div>
         </div>
