@@ -125,11 +125,20 @@ def test_css_craft_motion_and_wcag_aa_contrast():
     assert "cowrieGroupChoreo" in css
     assert "cowrieNode1" in css
     assert "cowrieReducedPulse" in css
+    assert "touch-action: pan-y;" in css
+    assert not re.search(r"var\(--accent(?:-(?:soft|border))?[,\s)]", css)
+    session_menu_block = re.search(r"\.session-menu\s*\{([^}]*)\}", css)
+    assert session_menu_block is not None
+    assert "backdrop-filter" not in session_menu_block.group(1)
+    assert "var(--surface-popover)" in session_menu_block.group(1)
+    assert "var(--shadow-popover)" in session_menu_block.group(1)
 
     dark_block = css.split('[data-theme="light"]', 1)[0]
     light_block = css.split('[data-theme="light"]', 1)[1].split("*, *::before", 1)[0]
 
     for theme_name, block in (("dark", dark_block), ("light", light_block)):
+        assert "--surface-popover:" in block, f"[{theme_name}] missing --surface-popover"
+        assert "--shadow-popover:" in block, f"[{theme_name}] missing --shadow-popover"
         tokens = _parse_css_tokens(block)
         pairs = [
             ("--text-primary", "--bg-canvas"),
@@ -293,7 +302,10 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
     try:
         with playwright.sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                color_scheme="dark",
+            )
             page = context.new_page()
 
             # Stub external telegram-web-app.js so offline test has zero external requests
@@ -482,6 +494,627 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             assert "Hourly demo limit reached" in page.locator(".msg__bubble--error").inner_text()
 
             assert state.session_api_hits == 0
+            assert page_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_playwright_popover_tokens_and_sidebar_swipe():
+    playwright = pytest.importorskip("playwright.sync_api")
+    state = _MockState()
+    server, base_url = _start_mock_server(state)
+
+    try:
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            context = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                color_scheme="dark",
+            )
+            page = context.new_page()
+            page.route(
+                "https://telegram.org/**",
+                lambda route: route.fulfill(status=200, content_type="application/javascript", body=""),
+            )
+
+            page_errors: list[str] = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(f"{base_url}/app/", wait_until="networkidle")
+            page.evaluate(
+                """() => {
+                    const now = Date.now();
+                    const sessions = Array.from({ length: 20 }, (_, i) => {
+                        const iso = new Date(now - i * 60_000).toISOString();
+                        return { id: `s-${i}`, title: `Market brief ${i + 1}`, created_at: iso, updated_at: iso, messages: [] };
+                    });
+                    localStorage.setItem('nairacle_theme_v1', 'dark');
+                    localStorage.setItem('nairacle_sessions_v2', JSON.stringify({ sessions }));
+                }"""
+            )
+            page.reload(wait_until="networkidle")
+            page.click("#btn-menu")
+            page.wait_for_selector("#session-list .session-row")
+
+            # F1: Bottom session menu renders opaque without backdrop-filter and flips upward
+            page.evaluate(
+                """() => {
+                    const nav = document.querySelector('#sidebar-nav');
+                    nav.scrollTop = nav.scrollHeight;
+                }"""
+            )
+            page.locator(".session-row").last.hover()
+            page.locator(".session-more").last.click()
+            page.wait_for_selector(".session-menu")
+            menu_info = page.evaluate(
+                """() => {
+                    const menu = document.querySelector('.session-menu');
+                    const nav = document.querySelector('#sidebar-nav');
+                    const cs = getComputedStyle(menu);
+                    const mr = menu.getBoundingClientRect();
+                    const nr = nav.getBoundingClientRect();
+                    return {
+                        flipsUp: menu.classList.contains('session-menu--up'),
+                        backdrop: cs.backdropFilter,
+                        bg: cs.backgroundColor,
+                        menuBottom: mr.bottom,
+                        navBottom: nr.bottom,
+                        vh: window.innerHeight,
+                    };
+                }"""
+            )
+            assert menu_info["flipsUp"] is True
+            assert menu_info["backdrop"] in ("none", "")
+            assert menu_info["bg"] == "rgb(16, 25, 25)"
+            assert menu_info["menuBottom"] <= min(menu_info["navBottom"], menu_info["vh"])
+            light_menu_bg = page.evaluate(
+                """() => {
+                    document.documentElement.setAttribute('data-theme', 'light');
+                    const bg = getComputedStyle(document.querySelector('.session-menu')).backgroundColor;
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    return bg;
+                }"""
+            )
+            assert light_menu_bg == "rgb(252, 253, 251)"
+
+            # F2: Rename input focus ring & Save button resolved accent tokens (dark + light)
+            page.locator(".session-rename").last.click()
+            page.wait_for_selector(".session-rename-input")
+            f2_info = page.evaluate(
+                """() => {
+                    const input = document.querySelector('.session-rename-input');
+                    const save = document.querySelector('.session-confirm__btn--save');
+                    input.focus();
+                    const read = () => {
+                        const ics = getComputedStyle(input);
+                        const scs = getComputedStyle(save);
+                        return {
+                            inputShadow: ics.boxShadow,
+                            inputBorder: ics.borderColor,
+                            saveBg: scs.backgroundColor,
+                            saveColor: scs.color,
+                        };
+                    };
+                    const dark = read();
+                    document.documentElement.setAttribute('data-theme', 'light');
+                    const light = read();
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    return { dark, light };
+                }"""
+            )
+            assert f2_info["dark"]["inputShadow"] != "none"
+            assert f2_info["dark"]["inputBorder"] == "rgb(134, 226, 192)"
+            assert f2_info["dark"]["saveBg"] == "rgb(238, 244, 242)"
+            assert f2_info["dark"]["saveColor"] == "rgb(13, 20, 20)"
+            assert f2_info["light"]["inputShadow"] != "none"
+            assert f2_info["light"]["inputBorder"] == "rgb(11, 107, 63)"
+            assert f2_info["light"]["saveBg"] == "rgb(20, 29, 26)"
+            assert f2_info["light"]["saveColor"] == "rgb(245, 247, 245)"
+            page.keyboard.press("Escape")
+
+            # F11: Sidebar touch-action + pointerId/cancel-safe swipe-to-dismiss
+            swipe_info = page.evaluate(
+                """() => {
+                    const sidebar = document.querySelector('#sidebar');
+                    const fire = (target, type, init) =>
+                        target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, ...init }));
+                    const touchAction = getComputedStyle(sidebar).touchAction;
+
+                    // Non-primary pointer swipe must be ignored
+                    fire(sidebar, 'pointerdown', { pointerId: 2, isPrimary: false, clientX: 220, clientY: 200 });
+                    fire(sidebar, 'pointerup', { pointerId: 2, isPrimary: false, clientX: 80, clientY: 200 });
+                    const openAfterNonPrimary = sidebar.classList.contains('open');
+
+                    // Mismatched pointerId pointerup must be ignored
+                    fire(sidebar, 'pointerdown', { pointerId: 1, isPrimary: true, clientX: 220, clientY: 200 });
+                    fire(sidebar, 'pointerup', { pointerId: 3, isPrimary: false, clientX: 80, clientY: 200 });
+                    const openAfterMismatch = sidebar.classList.contains('open');
+
+                    // pointercancel resets tracking so subsequent pointerup is ignored
+                    fire(sidebar, 'pointercancel', { pointerId: 1, isPrimary: true, clientX: 160, clientY: 200 });
+                    fire(sidebar, 'pointerup', { pointerId: 1, isPrimary: true, clientX: 80, clientY: 200 });
+                    const openAfterCancel = sidebar.classList.contains('open');
+
+                    // Window blur resets tracking so subsequent pointerup is ignored
+                    fire(sidebar, 'pointerdown', { pointerId: 4, isPrimary: true, clientX: 220, clientY: 200 });
+                    window.dispatchEvent(new Event('blur'));
+                    fire(sidebar, 'pointerup', { pointerId: 4, isPrimary: true, clientX: 80, clientY: 200 });
+                    const openAfterBlur = sidebar.classList.contains('open');
+
+                    // Valid primary swipe-left closes sidebar and restores focus
+                    fire(sidebar, 'pointerdown', { pointerId: 5, isPrimary: true, clientX: 220, clientY: 200 });
+                    fire(sidebar, 'pointerup', { pointerId: 5, isPrimary: true, clientX: 80, clientY: 205 });
+                    const openAfterValidSwipe = sidebar.classList.contains('open');
+                    const activeId = document.activeElement ? document.activeElement.id : '';
+
+                    return {
+                        touchAction,
+                        openAfterNonPrimary,
+                        openAfterMismatch,
+                        openAfterCancel,
+                        openAfterBlur,
+                        openAfterValidSwipe,
+                        activeId,
+                    };
+                }"""
+            )
+            assert swipe_info["touchAction"] == "pan-y"
+            assert swipe_info["openAfterNonPrimary"] is True
+            assert swipe_info["openAfterMismatch"] is True
+            assert swipe_info["openAfterCancel"] is True
+            assert swipe_info["openAfterBlur"] is True
+            assert swipe_info["openAfterValidSwipe"] is False
+            assert swipe_info["activeId"] == "btn-menu"
+
+            # F11: Real Chromium CDP touch gesture over #sidebar-nav closes on left swipe and preserves vertical scroll
+            touch_ctx = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                has_touch=True,
+                is_mobile=True,
+                color_scheme="dark",
+            )
+            tpage = touch_ctx.new_page()
+            tpage.route(
+                "https://telegram.org/**",
+                lambda route: route.fulfill(status=200, content_type="application/javascript", body=""),
+            )
+            tpage.goto(f"{base_url}/app/", wait_until="networkidle")
+            tpage.evaluate(
+                """() => {
+                    const now = Date.now();
+                    const sessions = Array.from({ length: 18 }, (_, i) => {
+                        const iso = new Date(now - i * 60_000).toISOString();
+                        return { id: `t-${i}`, title: `NGX Note ${i + 1}`, created_at: iso, updated_at: iso, messages: [] };
+                    });
+                    localStorage.setItem('nairacle_sessions_v2', JSON.stringify({ sessions }));
+                }"""
+            )
+            tpage.reload(wait_until="networkidle")
+            tpage.click("#btn-menu")
+            tpage.wait_for_selector("#sidebar.open")
+            assert (
+                tpage.evaluate("() => getComputedStyle(document.querySelector('#sidebar-nav')).touchAction")
+                == "pan-y"
+            )
+            cdp = touch_ctx.new_cdp_session(tpage)
+
+            def _touch_drag(x0: int, y0: int, x1: int, y1: int, steps: int = 8) -> None:
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y0, "id": 1}]})
+                for step in range(1, steps + 1):
+                    nx = int(x0 + (x1 - x0) * step / steps)
+                    ny = int(y0 + (y1 - y0) * step / steps)
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": nx, "y": ny, "id": 1}]})
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+            # Vertical drag scrolls #sidebar-nav without closing drawer
+            _touch_drag(140, 420, 140, 220)
+            tpage.wait_for_timeout(120)
+            assert tpage.evaluate("() => document.querySelector('#sidebar').classList.contains('open')") is True
+            assert tpage.evaluate("() => document.querySelector('#sidebar-nav').scrollTop") > 0
+
+            # Horizontal left swipe directly over #sidebar-nav closes drawer cleanly
+            _touch_drag(210, 320, 40, 320)
+            tpage.wait_for_timeout(120)
+            assert tpage.evaluate("() => document.querySelector('#sidebar').classList.contains('open')") is False
+            touch_ctx.close()
+
+            assert page_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_table_sticky_mobile_feather_and_chevron_contracts():
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    dark_block = css.split('[data-theme="light"]', 1)[0]
+    light_block = css.split('[data-theme="light"]', 1)[1].split("*, *::before", 1)[0]
+
+    for theme_name, block in (("dark", dark_block), ("light", light_block)):
+        tokens = _parse_css_tokens(block)
+        for tok in ("--table-sticky-bg", "--table-sticky-head-bg", "--table-sticky-alt-bg"):
+            assert tok in tokens, f"[{theme_name}] missing opaque hex token {tok}"
+        assert _contrast_ratio(tokens["--text-primary"], tokens["--table-sticky-bg"]) >= 4.5
+        assert _contrast_ratio(tokens["--text-primary"], tokens["--table-sticky-alt-bg"]) >= 4.5
+        assert _contrast_ratio(tokens["--text-muted"], tokens["--table-sticky-head-bg"]) >= 4.5
+
+    assert ".msg__sources summary svg" in css
+    assert ".msg__sources[open] summary svg" in css
+    assert "rotate(90deg)" in css
+    reduced_block = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+    assert re.search(r"\.msg__sources\s+summary\s+svg\s*\{\s*transition:\s*none;\s*\}", reduced_block)
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    state = _MockState()
+    server, base_url = _start_mock_server(state)
+
+    wide_table_md = (
+        "## NGX Banking Screen\n\n"
+        "| Ticker | Close (NGN) | Day Chg | P/E | Div Yield | Mkt Cap (NGN bn) | 52W High |\n"
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+        "| GTCO | 52.80 | +1.4% | 3.1x | 7.6% | 1,554.0 | 55.00 |\n"
+        "| ZENITHBANK | 44.10 | +0.9% | 2.8x | 9.1% | 1,384.6 | 47.20 |\n"
+        "| UBA | 31.50 | +2.3% | 2.4x | 11.4% | 1,077.3 | 34.00 |\n"
+        "| ACCESSCORP | 24.90 | -0.4% | 2.2x | 8.8% | 885.1 | 27.50 |\n"
+    )
+    seed_script = """(md) => {
+        const now = new Date().toISOString();
+        localStorage.setItem('nairacle_sessions_v2', JSON.stringify({
+            sessions: [{
+                id: 'ngx-wide-1',
+                title: 'NGX Banking Screen',
+                created_at: now,
+                updated_at: now,
+                messages: [
+                    { role: 'user', content: 'Compare tier-1 NGX banks', created_at: now },
+                    {
+                        role: 'assistant',
+                        content: md,
+                        created_at: now,
+                        sources: [{ label: 'ngxgroup.com', url: 'https://ngxgroup.com', title: 'NGX' }]
+                    }
+                ]
+            }]
+        }));
+    }"""
+
+    try:
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+
+            # Mobile 390x844
+            mobile = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                color_scheme="dark",
+                reduced_motion="reduce",
+            )
+            page = mobile.new_page()
+            page.route(
+                "https://telegram.org/**",
+                lambda route: route.fulfill(status=200, content_type="application/javascript", body=""),
+            )
+            page.goto(f"{base_url}/app/", wait_until="networkidle")
+            page.evaluate(seed_script, wide_table_md)
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".msg--ai .table-wrap")
+
+            mobile_metrics = page.evaluate(
+                """() => {
+                    const msg = document.querySelector('.msg--ai');
+                    const avatar = msg.querySelector('.msg__avatar-wrap');
+                    const mascot = msg.querySelector('.nairacle-mascot--sm');
+                    const bubble = msg.querySelector('.msg__bubble--ai');
+                    const msgs = document.querySelector('#messages');
+                    const wrap = msg.querySelector('.table-wrap');
+                    const th1 = wrap.querySelector('th:first-child');
+                    const td1 = wrap.querySelector('td:first-child');
+                    const td2 = wrap.querySelector('td:nth-child(2)');
+                    const chatArea = document.querySelector('#chat-area');
+                    const copyBtn = msg.querySelector('.copy-btn');
+                    chatArea.scrollTop = chatArea.scrollHeight;
+                    const chatRect = chatArea.getBoundingClientRect();
+                    const bubbleRect = bubble.getBoundingClientRect();
+                    const copyRect = copyBtn.getBoundingClientRect();
+
+                    const th1Before = th1.getBoundingClientRect().left;
+                    const td2Before = td2.getBoundingClientRect().left;
+                    const hasOverflowInitial = wrap.classList.contains('has-overflow-right');
+                    const maskInitial = getComputedStyle(wrap).maskImage || getComputedStyle(wrap).webkitMaskImage;
+
+                    wrap.scrollLeft = wrap.scrollWidth;
+                    wrap.dispatchEvent(new Event('scroll'));
+                    const th1After = th1.getBoundingClientRect().left;
+                    const td2After = td2.getBoundingClientRect().left;
+                    const hasOverflowEnd = wrap.classList.contains('has-overflow-right');
+
+                    const summarySvg = msg.querySelector('.msg__sources summary svg');
+                    const svgTransition = getComputedStyle(summarySvg).transitionDuration;
+
+                    return {
+                        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        msgDir: getComputedStyle(msg).flexDirection,
+                        msgAlign: getComputedStyle(msg).alignItems,
+                        avatarW: avatar.getBoundingClientRect().width,
+                        avatarH: avatar.getBoundingClientRect().height,
+                        mascotW: mascot.getBoundingClientRect().width,
+                        bubbleW: bubbleRect.width,
+                        msgsW: msgs.getBoundingClientRect().width,
+                        bubblePad: getComputedStyle(bubble).padding,
+                        chatPadBottom: getComputedStyle(chatArea).paddingBottom,
+                        chatMask: getComputedStyle(chatArea).maskImage || getComputedStyle(chatArea).webkitMaskImage,
+                        bubbleClearOfFade: chatRect.bottom - bubbleRect.bottom,
+                        copyClearOfFade: chatRect.bottom - copyRect.bottom,
+                        stickyPos: getComputedStyle(th1).position,
+                        stickyBg: getComputedStyle(td1).backgroundColor,
+                        stickyHeadBg: getComputedStyle(th1).backgroundColor,
+                        stickyBorderR: getComputedStyle(td1).borderRightWidth,
+                        th1Delta: Math.abs(th1After - th1Before),
+                        td2Moved: td2Before - td2After,
+                        hasOverflowInitial,
+                        maskInitial,
+                        hasOverflowEnd,
+                        svgTransition,
+                    };
+                }"""
+            )
+            assert mobile_metrics["pageOverflow"] == 0
+            assert mobile_metrics["msgDir"] == "column"
+            assert mobile_metrics["msgAlign"] == "stretch"
+            assert mobile_metrics["avatarW"] == 28
+            assert mobile_metrics["avatarH"] == 28
+            assert mobile_metrics["mascotW"] == 28
+            assert abs(mobile_metrics["bubbleW"] - mobile_metrics["msgsW"]) <= 1
+            assert mobile_metrics["bubblePad"] == "14px 16px"
+            assert mobile_metrics["chatPadBottom"] == "32px"
+            assert "linear-gradient" in mobile_metrics["chatMask"]
+            assert mobile_metrics["bubbleClearOfFade"] >= 24
+            assert mobile_metrics["copyClearOfFade"] >= 24
+            assert mobile_metrics["stickyPos"] == "sticky"
+            assert mobile_metrics["stickyBg"] == "rgb(23, 32, 32)"
+            assert mobile_metrics["stickyHeadBg"] == "rgb(32, 41, 41)"
+            assert mobile_metrics["stickyBorderR"] == "1px"
+            assert mobile_metrics["th1Delta"] <= 1
+            assert mobile_metrics["td2Moved"] > 50
+            assert mobile_metrics["hasOverflowInitial"] is True
+            assert "linear-gradient" in mobile_metrics["maskInitial"]
+            assert mobile_metrics["hasOverflowEnd"] is False
+            assert mobile_metrics["svgTransition"] == "0s"
+
+            # Open Research sources -> chevron rotates 90deg even under reduced motion
+            page.locator(".msg__sources summary").click()
+            transform = page.evaluate(
+                "() => getComputedStyle(document.querySelector('.msg__sources summary svg')).transform"
+            )
+            assert transform == "matrix(0, 1, -1, 0, 0, 0)"
+
+            # Light mode sticky surface stays opaque & matches light palette
+            page.click("#btn-theme")
+            light_sticky = page.evaluate(
+                """() => ({
+                    theme: document.documentElement.getAttribute('data-theme'),
+                    tdBg: getComputedStyle(document.querySelector('.table-wrap td:first-child')).backgroundColor,
+                    thBg: getComputedStyle(document.querySelector('.table-wrap th:first-child')).backgroundColor,
+                })"""
+            )
+            assert light_sticky["theme"] == "light"
+            assert light_sticky["tdBg"] == "rgb(247, 248, 246)"
+            assert light_sticky["thBg"] == "rgb(236, 238, 235)"
+            mobile.close()
+
+            # Desktop 1280x800
+            desktop = browser.new_context(viewport={"width": 1280, "height": 800})
+            dpage = desktop.new_page()
+            dpage.route(
+                "https://telegram.org/**",
+                lambda route: route.fulfill(status=200, content_type="application/javascript", body=""),
+            )
+            dpage.goto(f"{base_url}/app/", wait_until="networkidle")
+            dpage.evaluate(seed_script, wide_table_md)
+            dpage.reload(wait_until="networkidle")
+            dpage.wait_for_selector(".msg--ai .table-wrap")
+
+            desktop_metrics = dpage.evaluate(
+                """() => {
+                    const chatArea = document.querySelector('#chat-area');
+                    const msg = document.querySelector('.msg--ai');
+                    const copyBtn = msg.querySelector('.copy-btn');
+                    const bubble = msg.querySelector('.msg__bubble--ai');
+                    chatArea.scrollTop = chatArea.scrollHeight;
+                    const chatRect = chatArea.getBoundingClientRect();
+                    return {
+                        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        msgDir: getComputedStyle(msg).flexDirection,
+                        chatPadBottom: getComputedStyle(chatArea).paddingBottom,
+                        chatMask: getComputedStyle(chatArea).maskImage || getComputedStyle(chatArea).webkitMaskImage,
+                        bubbleClearOfFade: chatRect.bottom - bubble.getBoundingClientRect().bottom,
+                        copyClearOfFade: chatRect.bottom - copyBtn.getBoundingClientRect().bottom,
+                    };
+                }"""
+            )
+            assert desktop_metrics["pageOverflow"] == 0
+            assert desktop_metrics["msgDir"] == "row"
+            assert desktop_metrics["chatPadBottom"] == "36px"
+            assert "linear-gradient" in desktop_metrics["chatMask"]
+            assert desktop_metrics["bubbleClearOfFade"] >= 24
+            assert desktop_metrics["copyClearOfFade"] >= 24
+            desktop.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_info_panel_popover_welcome_scroll_and_topbar_brand():
+    playwright = pytest.importorskip("playwright.sync_api")
+    state = _MockState()
+    server, base_url = _start_mock_server(state)
+
+    try:
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            context = browser.new_context(viewport={"width": 320, "height": 568})
+            page = context.new_page()
+            page.route(
+                "https://telegram.org/**",
+                lambda route: route.fulfill(status=200, content_type="application/javascript", body=""),
+            )
+            page_errors: list[str] = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(f"{base_url}/app/", wait_until="networkidle")
+
+            # F8: Mobile welcome shows Nairacle brand wordmark in topbar when thread title is empty
+            assert page.locator("#topbar-brand").is_visible()
+            assert (page.locator("#topbar-brand").text_content() or "").strip() == "Nairacle"
+            assert (page.locator("#thread-title").text_content() or "").strip() == ""
+
+            # F7: 320x568 compact welcome fits cleanly with no overlap or horizontal overflow
+            compact = page.evaluate(
+                """() => {
+                    const btn = document.querySelector('#btn-menu').getBoundingClientRect();
+                    const title = document.querySelector('.welcome__title').getBoundingClientRect();
+                    const mascot = document.querySelector('.welcome__mascot').getBoundingClientRect();
+                    const input = document.querySelector('.input-wrap').getBoundingClientRect();
+                    const mainStyle = getComputedStyle(document.querySelector('#main-content'));
+                    return {
+                        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        btnBottom: btn.bottom,
+                        titleTop: title.top,
+                        mascotW: mascot.width,
+                        mascotH: mascot.height,
+                        inputBottom: input.bottom,
+                        vh: window.innerHeight,
+                        mainOverflowY: mainStyle.overflowY,
+                    };
+                }"""
+            )
+            assert compact["overflow"] == 0
+            assert compact["btnBottom"] <= compact["titleTop"]
+            assert compact["mascotW"] == 92
+            assert compact["mascotH"] == 92
+            assert compact["inputBottom"] <= compact["vh"]
+            assert compact["mainOverflowY"] == "auto"
+
+            # F4: Info panel opens as absolute top-right popover with zero layout shift and focus management
+            input_top_before = page.evaluate("() => document.querySelector('.input-wrap').getBoundingClientRect().top")
+            page.click("#btn-info")
+            assert page.locator("#info-panel").is_visible()
+            assert page.evaluate("() => document.activeElement.id") == "btn-info-close"
+            panel_geom = page.evaluate(
+                """() => {
+                    const p = document.querySelector('#info-panel');
+                    const r = p.getBoundingClientRect();
+                    const cs = getComputedStyle(p);
+                    return {
+                        position: cs.position,
+                        right: r.right,
+                        left: r.left,
+                        vw: window.innerWidth,
+                        bg: cs.backgroundColor,
+                        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        inputTop: document.querySelector('.input-wrap').getBoundingClientRect().top,
+                        inputBottom: document.querySelector('.input-wrap').getBoundingClientRect().bottom,
+                        vh: window.innerHeight,
+                    };
+                }"""
+            )
+            assert panel_geom["position"] == "absolute"
+            assert panel_geom["left"] >= 0
+            assert panel_geom["right"] <= panel_geom["vw"]
+            assert panel_geom["overflow"] == 0
+            assert panel_geom["inputTop"] == input_top_before
+            assert panel_geom["inputBottom"] <= panel_geom["vh"]
+            initial_theme = page.evaluate("() => document.documentElement.getAttribute('data-theme')")
+            expected_initial_bg = (
+                "rgb(252, 253, 251)" if initial_theme == "light" else "rgb(16, 25, 25)"
+            )
+            expected_toggled_bg = (
+                "rgb(16, 25, 25)" if initial_theme == "light" else "rgb(252, 253, 251)"
+            )
+            assert panel_geom["bg"] == expected_initial_bg
+
+            # Escape closes popover and restores focus to #btn-info
+            page.keyboard.press("Escape")
+            assert page.locator("#info-panel").is_hidden()
+            assert page.evaluate("() => document.activeElement.id") == "btn-info"
+
+            # Close button closes popover and restores focus to #btn-info
+            page.click("#btn-info")
+            assert page.locator("#info-panel").is_visible()
+            page.click("#btn-info-close")
+            assert page.locator("#info-panel").is_hidden()
+            assert page.evaluate("() => document.activeElement.id") == "btn-info"
+
+            # Outside click dismisses popover cleanly (without stealing focus) & toggled theme uses high-opacity surface
+            page.click("#btn-theme")
+            page.click("#btn-info")
+            assert (
+                page.evaluate("() => getComputedStyle(document.querySelector('#info-panel')).backgroundColor")
+                == expected_toggled_bg
+            )
+            # Clicking inside popover keeps it open; clicking outside dismisses cleanly without stealing focus
+            page.locator(".info-panel__body").click()
+            assert page.locator("#info-panel").is_visible()
+            page.locator("#topbar-brand").click()
+            assert page.locator("#info-panel").is_hidden()
+            assert page.evaluate("() => document.activeElement.id") != "btn-info"
+
+            # F7: Very short viewport scrolls .main--welcome instead of clipping top
+            page.set_viewport_size({"width": 320, "height": 380})
+            short = page.evaluate(
+                """() => {
+                    const main = document.querySelector('#main-content');
+                    const btn = document.querySelector('#btn-menu').getBoundingClientRect();
+                    const title = document.querySelector('.welcome__title').getBoundingClientRect();
+                    return {
+                        scrollHeight: main.scrollHeight,
+                        clientHeight: main.clientHeight,
+                        btnBottom: btn.bottom,
+                        titleTop: title.top,
+                    };
+                }"""
+            )
+            assert short["scrollHeight"] > short["clientHeight"]
+            assert short["btnBottom"] <= short["titleTop"]
+
+            # F7: 390x844 mobile welcome keeps btnBottom <= titleTop and 0px overflow
+            page.set_viewport_size({"width": 390, "height": 844})
+            mobile = page.evaluate(
+                """() => {
+                    const btn = document.querySelector('#btn-menu').getBoundingClientRect();
+                    const title = document.querySelector('.welcome__title').getBoundingClientRect();
+                    return {
+                        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        btnBottom: btn.bottom,
+                        titleTop: title.top,
+                    };
+                }"""
+            )
+            assert mobile["overflow"] == 0
+            assert mobile["btnBottom"] <= mobile["titleTop"]
+
+            # F8: Desktop sidebar expanded hides #topbar-brand; collapsing sidebar shows it
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_function("() => document.querySelector('#topbar-brand').hidden === true")
+            assert page.locator("#topbar-brand").is_hidden()
+            page.click("#btn-menu")
+            assert page.locator("#topbar-brand").is_visible()
+
+            # F8: Active thread title hides #topbar-brand even when desktop sidebar is collapsed
+            page.locator(".suggestion-card").first.click()
+            page.wait_for_selector(".msg--ai .msg__sources")
+            assert page.locator("#topbar-brand").is_hidden()
+            assert (page.locator("#thread-title").text_content() or "").strip() != ""
+
+            # F8: Clicking + New chat returns to welcome and restores #topbar-brand when sidebar is collapsed
+            page.click("#btn-menu")
+            page.click("#btn-new-chat")
+            page.click("#btn-menu")
+            assert (page.locator("#thread-title").text_content() or "").strip() == ""
+            assert page.locator("#topbar-brand").is_visible()
+
             assert page_errors == []
             browser.close()
     finally:

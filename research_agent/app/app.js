@@ -79,6 +79,7 @@
     metaTheme: $("#meta-theme-color"),
     btnInfoClose: $("#btn-info-close"),
     infoPanel: $("#info-panel"),
+    topbarBrand: $("#topbar-brand"),
     threadTitle: $("#thread-title"),
     sList: $("#session-list"),
     errorBanner: $("#error-banner"),
@@ -424,9 +425,21 @@
     updateThreadTitle();
   }
 
+  function syncTopbarBrand() {
+    if (!el.topbarBrand) return;
+    const hasTitle = !!(el.threadTitle && el.threadTitle.textContent.trim());
+    const sidebarVisible = isDesktop() && !st.sidebarDesktopCollapsed;
+    el.topbarBrand.hidden = hasTitle || sidebarVisible;
+  }
+
   function updateThreadTitle() {
     const active = st.sessions.find((s) => s.id === st.activeId);
-    el.threadTitle.textContent = active && active.title ? active.title : "";
+    const isEmptyPlaceholder =
+      !active ||
+      !active.title ||
+      (st.messages.length === 0 && (active.title === "New chat" || active.title === "Untitled"));
+    el.threadTitle.textContent = isEmptyPlaceholder ? "" : active.title;
+    syncTopbarBrand();
   }
 
   async function loadSessions() {
@@ -755,6 +768,19 @@
     }
 
     list.appendChild(frag);
+    const openMenu = list.querySelector(".session-menu");
+    if (openMenu) {
+      const nav = list.closest("#sidebar-nav");
+      const menuRect = openMenu.getBoundingClientRect();
+      const rowRect = openMenu.parentElement ? openMenu.parentElement.getBoundingClientRect() : null;
+      const restingBottom = rowRect ? rowRect.bottom + 4 + openMenu.offsetHeight : menuRect.bottom;
+      const limitBottom = nav
+        ? Math.min(nav.getBoundingClientRect().bottom, window.innerHeight)
+        : window.innerHeight;
+      if (Math.max(menuRect.bottom, restingBottom) > limitBottom - 8) {
+        openMenu.classList.add("session-menu--up");
+      }
+    }
     if (renameInputToFocus) {
       renameInputToFocus.focus();
       renameInputToFocus.select();
@@ -777,6 +803,7 @@
       frag.appendChild(buildMessageEl(m));
     }
     el.msgs.appendChild(frag);
+    syncTableScrollStates(el.msgs);
     scrollDown(true);
   }
 
@@ -784,6 +811,7 @@
     setWelcomeMode(false);
     const node = buildMessageEl(m);
     el.msgs.appendChild(node);
+    syncTableScrollStates(node);
     scrollDown(true);
     return node;
   }
@@ -1047,6 +1075,8 @@
       el.btnMenu.setAttribute("aria-expanded", String(open));
       el.btnMenu.setAttribute("aria-label", open ? "Close navigation sidebar" : "Open navigation sidebar");
     }
+    syncTopbarBrand();
+    requestAnimationFrame(() => syncTableScrollStates(el.msgs));
   }
 
   function toggleSidebar() {
@@ -1096,6 +1126,12 @@
         st.openMenuId = null;
         renderSessions();
       }
+      if (
+        !el.infoPanel.hidden &&
+        (!e.target || (!el.infoPanel.contains(e.target) && !el.btnInfo.contains(e.target)))
+      ) {
+        toggleInfoPanel(false);
+      }
     });
 
     document.addEventListener("keydown", (e) => {
@@ -1138,9 +1174,17 @@
     let startY = 0;
     let startT = 0;
     let tracking = false;
+    let activePointerId = null;
+
+    function resetSwipeTracking() {
+      tracking = false;
+      activePointerId = null;
+    }
 
     el.sidebar.addEventListener("pointerdown", (e) => {
       if (isDesktop() || !el.sidebar.classList.contains("open")) return;
+      if (!e.isPrimary || tracking) return;
+      activePointerId = e.pointerId;
       startX = e.clientX;
       startY = e.clientY;
       startT = performance.now();
@@ -1148,8 +1192,8 @@
     });
 
     el.sidebar.addEventListener("pointerup", (e) => {
-      if (!tracking) return;
-      tracking = false;
+      if (!tracking || e.pointerId !== activePointerId) return;
+      resetSwipeTracking();
       const dx = e.clientX - startX;
       const dy = Math.abs(e.clientY - startY);
       const dt = Math.max(1, performance.now() - startT);
@@ -1158,6 +1202,16 @@
         closeSidebar({ restoreFocus: true });
       }
     });
+
+    el.sidebar.addEventListener("pointercancel", (e) => {
+      if (e.pointerId === activePointerId) resetSwipeTracking();
+    });
+
+    el.sidebar.addEventListener("lostpointercapture", (e) => {
+      if (e.pointerId === activePointerId) resetSwipeTracking();
+    });
+
+    window.addEventListener("blur", resetSwipeTracking);
 
     window.addEventListener("resize", syncSidebarA11y);
   }
@@ -1169,6 +1223,9 @@
     const open = typeof forceState === "boolean" ? forceState : el.infoPanel.hidden;
     el.infoPanel.hidden = !open;
     el.btnInfo.setAttribute("aria-expanded", String(open));
+    if (open && el.btnInfoClose) {
+      el.btnInfoClose.focus();
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -1314,6 +1371,7 @@
         if (live.activityEl) live.activityEl.hidden = true;
         const nearBottom = isNearBottom();
         live.contentEl.innerHTML = renderSafeMarkdown(fullText) + '<span class="streaming-cursor" aria-hidden="true"></span>';
+        syncTableScrollStates(live.contentEl);
         if (nearBottom) scrollDown(false);
       });
     }
@@ -1656,6 +1714,7 @@
     } else {
       el.msgs.appendChild(finalNode);
     }
+    syncTableScrollStates(finalNode);
     if (isNearBottom()) scrollDown(false);
   }
 
@@ -1718,6 +1777,18 @@
     }
     el.typing.style.display = on ? "" : "none";
     if (on) scrollDown(true);
+  }
+
+  function updateTableScrollState(wrap) {
+    if (!wrap) return;
+    const hasOverflowRight = wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 1;
+    wrap.classList.toggle("has-overflow-right", hasOverflowRight);
+  }
+
+  function syncTableScrollStates(root) {
+    const scope = root && root.querySelectorAll ? root : el.msgs;
+    if (!scope) return;
+    scope.querySelectorAll(".table-wrap").forEach(updateTableScrollState);
   }
 
   function isNearBottom() {
@@ -1873,6 +1944,19 @@
         closeSidebar({ restoreFocus: false });
       }
     });
+    el.msgs.addEventListener(
+      "scroll",
+      (e) => {
+        if (e.target && e.target.classList && e.target.classList.contains("table-wrap")) {
+          updateTableScrollState(e.target);
+        }
+      },
+      { capture: true, passive: true }
+    );
+    window.addEventListener("resize", () => syncTableScrollStates(el.msgs));
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => syncTableScrollStates(el.msgs));
+    }
     el.input.addEventListener("focus", () => {
       if (!isDesktop() && el.sidebar.classList.contains("open")) {
         closeSidebar({ restoreFocus: false });
