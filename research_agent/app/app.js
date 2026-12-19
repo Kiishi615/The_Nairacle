@@ -1307,8 +1307,11 @@
   /* Composer Input & Draft Persistence                                 */
   /* ------------------------------------------------------------------ */
   function resizeInput() {
-    el.input.style.height = "auto";
-    el.input.style.height = Math.min(el.input.scrollHeight, window.innerHeight * 0.4) + "px";
+    el.input.style.height = "";
+    if (el.input.value) {
+      el.input.style.height = "auto";
+      el.input.style.height = Math.min(el.input.scrollHeight, window.innerHeight * 0.36) + "px";
+    }
     el.btnSend.disabled = st.loading || !el.input.value.trim();
   }
 

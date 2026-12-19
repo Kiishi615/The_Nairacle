@@ -1853,22 +1853,12 @@ a.source-chip--link:focus-visible {
   max-width: var(--content-max);
   margin: 0 auto;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border-radius: 20px;
-  padding: 14px 12px 10px 18px;
-  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
-}
-
-.main:not(.main--welcome) .input-box {
   flex-direction: row;
   align-items: flex-end;
-  padding: 8px 8px 8px 18px;
-  border-radius: 18px;
-}
-
-.main:not(.main--welcome) .input-box__bar {
-  width: auto;
+  gap: 8px;
+  border-radius: 24px;
+  padding: 6px 6px 6px 16px;
+  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
 }
 
 .input-box:focus-within {
@@ -1884,11 +1874,12 @@ a.source-chip--link:focus-visible {
   outline: none;
   resize: none;
   font-size: 0.9375rem;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--text-primary);
-  padding: 6px 0;
-  min-height: 44px;
-  max-height: 40vh;
+  padding: 8px 0;
+  height: 38px;
+  min-height: 38px;
+  max-height: 36vh;
   scrollbar-width: thin;
 }
 
@@ -1897,11 +1888,12 @@ a.source-chip--link:focus-visible {
 }
 
 .input-box__bar {
-  width: 100%;
+  width: auto;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
 }
 
 .input-box__actions {
@@ -1916,8 +1908,8 @@ a.source-chip--link:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
   border-radius: 50%;
   transition: background-color 150ms var(--ease-out), opacity 150ms var(--ease-out), transform 120ms var(--ease-out);
@@ -2140,6 +2132,12 @@ a.source-chip--link:focus-visible {
   .btn-stop {
     width: 44px;
     height: 44px;
+  }
+
+  .input-box textarea {
+    padding: 11px 0;
+    height: 44px;
+    min-height: 44px;
   }
 
   .session-menu__item,

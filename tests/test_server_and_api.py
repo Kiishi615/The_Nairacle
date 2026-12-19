@@ -697,3 +697,8 @@ def test_stateless_chat_stream_passes_history_skips_db_and_enforces_rate_limit(
     r3 = isolated_app.post("/api/chat/stream", headers=headers, json={"content": "Third query"})
     assert r3.status_code == 429
     api_mod._rate_buckets.clear()
+
+    # Mini App HTML must never be cached by mobile/Telegram WebViews
+    html_resp = isolated_app.get("/app/")
+    assert html_resp.status_code == 200
+    assert "no-store" in html_resp.headers.get("cache-control", "").lower()

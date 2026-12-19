@@ -267,6 +267,15 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Telegram-Init-Data", "X-Anonymous-User-Id"],
 )
 
+
+@app.middleware("http")
+async def _no_cache_mini_app_html(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path in ("/app", "/app/", "/app/index.html"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
 # Mount Mini App API
 app.include_router(api_router)
 

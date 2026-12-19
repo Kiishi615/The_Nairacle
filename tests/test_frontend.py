@@ -1294,6 +1294,16 @@ def test_batch_b_streaming_recovery_focus_shortcuts_and_perf():
             page.keyboard.press("/")
             assert page.evaluate("() => document.activeElement.id") == "msg-input"
 
+            # Compact input starts single-line, expands on multiline input, and collapses when cleared
+            h_empty = page.locator(".input-box").bounding_box()["height"]
+            assert h_empty <= 64
+            page.fill("#msg-input", "Line 1\nLine 2\nLine 3\nLine 4")
+            h_multi = page.locator(".input-box").bounding_box()["height"]
+            assert h_multi > h_empty + 30
+            page.fill("#msg-input", "")
+            h_cleared = page.locator(".input-box").bounding_box()["height"]
+            assert h_cleared <= 64
+
             assert page_errors == []
             context.close()
             browser.close()
