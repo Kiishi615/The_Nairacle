@@ -74,6 +74,7 @@
     btnMenu: $("#btn-menu"),
     btnSidebarClose: $("#btn-sidebar-close"),
     btnNew: $("#btn-new-chat"),
+    btnTopbarNew: $("#btn-topbar-new"),
     btnTheme: $("#btn-theme"),
     btnInfo: $("#btn-info"),
     metaTheme: $("#meta-theme-color"),
@@ -221,7 +222,9 @@
     const bg = mode === "light" ? THEME_LIGHT_BG : THEME_DARK_BG;
     if (el.metaTheme) el.metaTheme.setAttribute("content", bg);
     if (el.btnTheme) {
-      el.btnTheme.setAttribute("aria-label", mode === "light" ? "Switch to dark mode" : "Switch to light mode");
+      const themeLabel = mode === "light" ? "Switch to dark mode" : "Switch to light mode";
+      el.btnTheme.setAttribute("aria-label", themeLabel);
+      el.btnTheme.title = themeLabel;
     }
     syncTGTheme(bg);
   }
@@ -386,6 +389,7 @@
               (m) =>
                 m &&
                 !m.isError &&
+                !m.isPartial &&
                 !m.failed &&
                 !m.pending &&
                 (m.role === "user" || m.role === "assistant") &&
@@ -414,7 +418,7 @@
   function syncActiveSession(touchTimestamp) {
     const sess = st.sessions.find((s) => s.id === st.activeId);
     if (!sess) return;
-    sess.messages = st.messages.filter((m) => !m.isError && !m.failed && !m.pending);
+    sess.messages = st.messages.filter((m) => !m.isError && !m.isPartial && !m.failed && !m.pending);
     sess.message_count = sess.messages.length;
     if (touchTimestamp) {
       sess.updated_at = new Date().toISOString();
@@ -439,6 +443,7 @@
       !active.title ||
       (st.messages.length === 0 && (active.title === "New chat" || active.title === "Untitled"));
     el.threadTitle.textContent = isEmptyPlaceholder ? "" : active.title;
+    el.threadTitle.hidden = isEmptyPlaceholder;
     syncTopbarBrand();
   }
 
@@ -551,7 +556,7 @@
         announce("Chat renamed.");
       }
     }
-    renderSessions();
+    renderSessions({ focusMoreId: id });
   }
 
   async function delSession(id) {
@@ -568,6 +573,7 @@
     persistSessions();
     renderSessions();
     updateThreadTitle();
+    if (el.btnNew) el.btnNew.focus();
     haptic("medium");
     announce("Session deleted.");
   }
@@ -575,7 +581,7 @@
   /* ------------------------------------------------------------------ */
   /* Render Sessions                                                    */
   /* ------------------------------------------------------------------ */
-  function renderSessions() {
+  function renderSessions(opts) {
     const list = el.sList;
     list.innerHTML = "";
 
@@ -616,7 +622,7 @@
             e.preventDefault();
             e.stopPropagation();
             st.editingSessionId = null;
-            renderSessions();
+            renderSessions({ focusMoreId: s.id });
           }
         });
 
@@ -632,7 +638,7 @@
         cancelBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           st.editingSessionId = null;
-          renderSessions();
+          renderSessions({ focusMoreId: s.id });
         });
 
         form.addEventListener("submit", (e) => {
@@ -654,6 +660,7 @@
       btn.type = "button";
       btn.className = "session-item" + (isActive ? " active" : "");
       btn.dataset.id = s.id;
+      btn.title = s.title || "Untitled chat";
       if (isActive) btn.setAttribute("aria-current", "page");
 
       const titleSpan = document.createElement("span");
@@ -693,7 +700,7 @@
         cancelBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           st.confirmDeleteId = null;
-          renderSessions();
+          renderSessions({ focusMoreId: s.id });
         });
 
         confirmWrap.appendChild(confirmBtn);
@@ -703,7 +710,9 @@
         const moreBtn = document.createElement("button");
         moreBtn.type = "button";
         moreBtn.className = "session-more";
+        moreBtn.dataset.sessionId = s.id;
         moreBtn.setAttribute("aria-label", "Chat options for " + (s.title || "Untitled chat"));
+        moreBtn.title = "Chat options";
         moreBtn.setAttribute("aria-haspopup", "menu");
         moreBtn.setAttribute("aria-expanded", String(isMenuOpen));
         moreBtn.innerHTML =
@@ -716,8 +725,9 @@
           e.stopPropagation();
           st.confirmDeleteId = null;
           st.editingSessionId = null;
-          st.openMenuId = isMenuOpen ? null : s.id;
-          renderSessions();
+          const opening = !isMenuOpen;
+          st.openMenuId = opening ? s.id : null;
+          renderSessions(opening ? { focusMenu: true } : { focusMoreId: s.id });
         });
         row.appendChild(moreBtn);
 
@@ -725,6 +735,24 @@
           const menu = document.createElement("div");
           menu.className = "session-menu";
           menu.setAttribute("role", "menu");
+          menu.addEventListener("keydown", (e) => {
+            const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+            if (!items.length) return;
+            const cur = items.indexOf(document.activeElement);
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              items[(cur + 1) % items.length].focus();
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              items[(cur - 1 + items.length) % items.length].focus();
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              items[0].focus();
+            } else if (e.key === "End") {
+              e.preventDefault();
+              items[items.length - 1].focus();
+            }
+          });
 
           const renameBtn = document.createElement("button");
           renameBtn.type = "button";
@@ -780,10 +808,19 @@
       if (Math.max(menuRect.bottom, restingBottom) > limitBottom - 8) {
         openMenu.classList.add("session-menu--up");
       }
+      if (opts && opts.focusMenu) {
+        const firstItem = openMenu.querySelector('[role="menuitem"]');
+        if (firstItem) firstItem.focus();
+      }
     }
     if (renameInputToFocus) {
       renameInputToFocus.focus();
       renameInputToFocus.select();
+    } else if (opts && opts.focusMoreId) {
+      const targetMore = list.querySelector(
+        '.session-more[data-session-id="' + CSS.escape(opts.focusMoreId) + '"]'
+      );
+      if (targetMore) targetMore.focus();
     }
   }
 
@@ -876,14 +913,22 @@
       bubble.appendChild(note);
     }
 
-    if (m.isError && m.retryPrompt) {
+    if (m.isPartial) {
+      const partialNote = document.createElement("p");
+      partialNote.className = "msg__partial-note";
+      partialNote.textContent =
+        m.partialError || "Connection dropped before the response finished.";
+      bubble.appendChild(partialNote);
+    }
+
+    if ((m.isError || m.isPartial) && m.retryPrompt) {
       const errActions = document.createElement("div");
       errActions.className = "msg__error-actions";
       const retryBtn = document.createElement("button");
       retryBtn.type = "button";
       retryBtn.className = "btn-inline";
       retryBtn.textContent = "Retry";
-      retryBtn.addEventListener("click", () => send(m.retryPrompt, { isRetry: true }));
+      retryBtn.addEventListener("click", () => retryFailedTurn(m, wrapper));
       errActions.appendChild(retryBtn);
       bubble.appendChild(errActions);
     } else if (!m.isError) {
@@ -1059,12 +1104,16 @@
       const open = !st.sidebarDesktopCollapsed;
       el.sidebar.classList.toggle("collapsed", !open);
       el.sidebar.inert = !open;
+      if (el.main) el.main.inert = false;
+      const menuLabel = open ? "Collapse navigation sidebar" : "Open navigation sidebar";
       el.btnMenu.setAttribute("aria-expanded", String(open));
-      el.btnMenu.setAttribute("aria-label", open ? "Collapse navigation sidebar" : "Open navigation sidebar");
+      el.btnMenu.setAttribute("aria-label", menuLabel);
+      el.btnMenu.title = menuLabel;
     } else {
       el.sidebar.classList.remove("collapsed");
       const open = el.sidebar.classList.contains("open");
       el.sidebar.inert = !open;
+      if (el.main) el.main.inert = open;
       if (open) {
         el.sidebar.setAttribute("role", "dialog");
         el.sidebar.setAttribute("aria-modal", "true");
@@ -1072,8 +1121,10 @@
         el.sidebar.removeAttribute("role");
         el.sidebar.removeAttribute("aria-modal");
       }
+      const menuLabel = open ? "Close navigation sidebar" : "Open navigation sidebar";
       el.btnMenu.setAttribute("aria-expanded", String(open));
-      el.btnMenu.setAttribute("aria-label", open ? "Close navigation sidebar" : "Open navigation sidebar");
+      el.btnMenu.setAttribute("aria-label", menuLabel);
+      el.btnMenu.title = menuLabel;
     }
     syncTopbarBrand();
     requestAnimationFrame(() => syncTableScrollStates(el.msgs));
@@ -1100,9 +1151,7 @@
     el.sidebar.classList.add("open");
     el.overlay.classList.add("open");
     syncSidebarA11y();
-    requestAnimationFrame(() => {
-      el.btnNew.focus();
-    });
+    if (el.btnNew) el.btnNew.focus();
   }
 
   function closeSidebar(opts) {
@@ -1137,8 +1186,9 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (st.openMenuId) {
+          const closedId = st.openMenuId;
           st.openMenuId = null;
-          renderSessions();
+          renderSessions({ focusMoreId: closedId });
           return;
         }
         if (!el.infoPanel.hidden) {
@@ -1148,6 +1198,31 @@
         }
         if (!isDesktop() && el.sidebar.classList.contains("open")) {
           closeSidebar({ restoreFocus: true });
+          return;
+        }
+        if (st.loading) {
+          abortActiveStream();
+          announce("Stopped generating response.");
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        newSession();
+        return;
+      }
+
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const active = document.activeElement;
+        const isEditable =
+          active &&
+          (active.tagName === "INPUT" ||
+            active.tagName === "TEXTAREA" ||
+            active.isContentEditable);
+        if (!isEditable && !el.main.inert) {
+          e.preventDefault();
+          el.input.focus();
         }
         return;
       }
@@ -1284,6 +1359,40 @@
   /* ------------------------------------------------------------------ */
   /* Streaming Send (Hoisted SSE parser + EOF flush + Abort + Provenance) */
   /* ------------------------------------------------------------------ */
+  function restoreDraftIfEmpty(txt) {
+    if (!txt || el.input.value.trim()) return;
+    el.input.value = txt;
+    writeStorage(DRAFT_KEY, txt);
+    resizeInput();
+  }
+
+  function retryFailedTurn(msgObj, wrapperEl) {
+    if (!msgObj || !msgObj.retryPrompt || st.loading) return;
+    const prompt = msgObj.retryPrompt;
+    const idx = st.messages.indexOf(msgObj);
+    if (idx !== -1) {
+      const prev = idx > 0 ? st.messages[idx - 1] : null;
+      if (prev && prev.role === "user" && prev.failed) {
+        st.messages.splice(idx - 1, 2);
+        const prevNode = wrapperEl ? wrapperEl.previousElementSibling : null;
+        if (prevNode && prevNode.classList.contains("msg--user") && prevNode.parentNode) {
+          prevNode.parentNode.removeChild(prevNode);
+        }
+      } else {
+        st.messages.splice(idx, 1);
+      }
+    }
+    if (wrapperEl && wrapperEl.parentNode) {
+      wrapperEl.parentNode.removeChild(wrapperEl);
+    }
+    if (el.input.value.trim() === prompt) {
+      el.input.value = "";
+      writeStorage(DRAFT_KEY, "");
+      resizeInput();
+    }
+    send(prompt, { isRetry: true });
+  }
+
   async function send(overrideText, opts) {
     const txt = (typeof overrideText === "string" ? overrideText : el.input.value).trim();
     if (!txt || st.loading) return;
@@ -1317,6 +1426,7 @@
       .filter(
         (m) =>
           !m.isError &&
+          !m.isPartial &&
           !m.failed &&
           !m.pending &&
           (m.role === "user" || m.role === "assistant") &&
@@ -1339,7 +1449,7 @@
       writeStorage(DRAFT_KEY, "");
       resizeInput();
     }
-    appendMessageEl(userMsg);
+    const userNode = appendMessageEl(userMsg);
 
     const ctrl = new AbortController();
     st.abortCtrl = ctrl;
@@ -1540,10 +1650,37 @@
         finalizeLiveBubble(live.wrapper, stoppedMsg);
         syncActiveSession(true);
       } else {
-        userMsg.failed = true;
+        const uIdx = st.messages.indexOf(userMsg);
+        if (uIdx !== -1) st.messages.splice(uIdx, 1);
+        if (userNode && userNode.parentNode) userNode.parentNode.removeChild(userNode);
         removeLiveAiBubble(live.wrapper);
+        restoreDraftIfEmpty(txt);
+        if (!st.messages.length) {
+          renderMessages();
+        }
       }
       setStreamingControls(false);
+      return;
+    }
+
+    if (streamError && finalContent) {
+      delete userMsg.pending;
+      userMsg.failed = true;
+      const partialMsg = {
+        role: "assistant",
+        content: finalContent,
+        created_at: nowIso,
+        sources: finalSources,
+        isPartial: true,
+        partialError: streamError,
+        retryPrompt: txt,
+      };
+      st.messages.push(partialMsg);
+      finalizeLiveBubble(live.wrapper, partialMsg);
+      restoreDraftIfEmpty(txt);
+      setStreamingControls(false);
+      announce(streamError);
+      haptic("medium");
       return;
     }
 
@@ -1559,6 +1696,7 @@
       };
       st.messages.push(errMsg);
       finalizeLiveBubble(live.wrapper, errMsg);
+      restoreDraftIfEmpty(txt);
       setStreamingControls(false);
       announce(streamError);
       haptic("medium");
@@ -1619,10 +1757,18 @@
   function setActivityLabel(live, text) {
     if (!live || !live.activityLabelEl) return;
     live.activityLabelEl.textContent = text;
-    /* Retrigger subtle entry transition on step change */
-    live.activityLabelEl.style.animation = "none";
-    void live.activityLabelEl.offsetWidth;
-    live.activityLabelEl.style.animation = "";
+    if (
+      typeof live.activityLabelEl.animate === "function" &&
+      !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    ) {
+      live.activityLabelEl.animate(
+        [
+          { opacity: 0, transform: "translateY(4px)" },
+          { opacity: 1, transform: "translateY(0)" },
+        ],
+        { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      );
+    }
   }
 
   function appendCompletedStep(live, label) {
@@ -1818,10 +1964,27 @@
 
     if (window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
       document.querySelectorAll(".liquid-input, .liquid-chip").forEach((surface) => {
+        let cachedRect = null;
+        let rafPending = false;
+        let lastX = 0;
+        let lastY = 0;
+        surface.addEventListener("pointerenter", () => {
+          cachedRect = surface.getBoundingClientRect();
+        });
+        surface.addEventListener("pointerleave", () => {
+          cachedRect = null;
+        });
         surface.addEventListener("pointermove", (e) => {
-          const rect = surface.getBoundingClientRect();
-          surface.style.setProperty("--mx", e.clientX - rect.left + "px");
-          surface.style.setProperty("--my", e.clientY - rect.top + "px");
+          lastX = e.clientX;
+          lastY = e.clientY;
+          if (rafPending) return;
+          rafPending = true;
+          requestAnimationFrame(() => {
+            rafPending = false;
+            const rect = cachedRect || surface.getBoundingClientRect();
+            surface.style.setProperty("--mx", lastX - rect.left + "px");
+            surface.style.setProperty("--my", lastY - rect.top + "px");
+          });
         });
       });
     }
@@ -1892,8 +2055,9 @@
   }
 
   function formatSessionMeta(s) {
-    if (!s.created_at) return "";
-    const d = new Date(s.created_at);
+    const raw = s.updated_at || s.created_at;
+    if (!raw) return "";
+    const d = new Date(raw);
     if (Number.isNaN(d.getTime())) return "";
     return d.toLocaleDateString([], { month: "short", day: "numeric" });
   }
@@ -1927,6 +2091,7 @@
     el.btnSidebarClose.addEventListener("click", () => closeSidebar({ restoreFocus: true }));
     el.overlay.addEventListener("click", () => closeSidebar({ restoreFocus: true }));
     el.btnNew.addEventListener("click", newSession);
+    if (el.btnTopbarNew) el.btnTopbarNew.addEventListener("click", newSession);
     el.btnInfo.addEventListener("click", () => toggleInfoPanel());
     el.btnInfoClose.addEventListener("click", () => {
       toggleInfoPanel(false);

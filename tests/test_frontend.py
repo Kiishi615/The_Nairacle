@@ -166,6 +166,10 @@ def test_js_has_no_demo_fabrication_and_valid_syntax():
     assert "demoMessages" not in js
     assert "DOMPurify.sanitize" in js
     assert "AbortController" in js
+    assert "offsetWidth" not in js
+
+    for unused in ("background.jpg", "profile-photo.png", "profile-photo.webp"):
+        assert not (APP_DIR / unused).exists(), f"Unused asset should stay deleted: {unused}"
 
     node = shutil.which("node")
     if node:
@@ -254,6 +258,18 @@ def _start_mock_server(state: _MockState) -> tuple[ThreadingHTTPServer, str]:
                 if state.stream_mode == "sse_error":
                     self.wfile.write(
                         b'event: error\ndata: {"message":"Upstream NGX feed timed out."}\n\n'
+                    )
+                    self.wfile.flush()
+                    return
+
+                if state.stream_mode == "partial_drop":
+                    self.wfile.write(
+                        b'event: token\ndata: {"content":"Partial GTCO earnings note..."}\n\n'
+                    )
+                    self.wfile.flush()
+                    time.sleep(0.01)
+                    self.wfile.write(
+                        b'event: error\ndata: {"message":"Connection interrupted mid-stream."}\n\n'
                     )
                     self.wfile.flush()
                     return
@@ -1116,6 +1132,175 @@ def test_info_panel_popover_welcome_scroll_and_topbar_brand():
             assert page.locator("#topbar-brand").is_visible()
 
             assert page_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_batch_b_streaming_recovery_focus_shortcuts_and_perf():
+    playwright = pytest.importorskip("playwright.sync_api")
+    state = _MockState()
+    server, base_url = _start_mock_server(state)
+
+    try:
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            context = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                has_touch=True,
+                is_mobile=True,
+                color_scheme="dark",
+            )
+            page = context.new_page()
+            page.route(
+                "https://telegram.org/**",
+                lambda route: route.fulfill(status=200, content_type="application/javascript", body=""),
+            )
+            page_errors: list[str] = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(f"{base_url}/app/", wait_until="networkidle")
+
+            # F10/F14/F16/F21: Skip link, tooltips, 7-day disclosure, async bg decode
+            assert page.locator("a.skip-link[href='#msg-input']").count() == 1
+            assert page.locator(".app-bg__img--dark").get_attribute("decoding") == "async"
+            assert page.locator(".app-bg__img--light").get_attribute("decoding") == "async"
+            assert "7 days" in (page.locator("#info-panel").text_content() or "")
+            assert page.locator("#btn-menu").get_attribute("title")
+            assert page.locator("#btn-theme").get_attribute("title")
+            assert page.locator("#btn-info").get_attribute("title")
+
+            # F15: Mobile topbar + New chat hidden on welcome
+            assert page.locator("#btn-topbar-new").is_hidden()
+
+            # F17: Exactly one visible h1 on welcome
+            assert (
+                page.evaluate(
+                    "() => Array.from(document.querySelectorAll('h1')).filter(h => h.offsetParent !== null).length"
+                )
+                == 1
+            )
+
+            # F12: Mobile drawer open moves focus immediately into dialog and sets #main-content inert
+            page.locator("#btn-menu").focus()
+            page.keyboard.press("Enter")
+            drawer_state = page.evaluate(
+                """() => ({
+                    open: document.querySelector('#sidebar').classList.contains('open'),
+                    vis: getComputedStyle(document.querySelector('#sidebar')).visibility,
+                    mainInert: document.querySelector('#main-content').inert,
+                    activeId: document.activeElement ? document.activeElement.id : '',
+                })"""
+            )
+            assert drawer_state == {
+                "open": True,
+                "vis": "visible",
+                "mainInert": True,
+                "activeId": "btn-new-chat",
+            }
+            page.keyboard.press("Escape")
+            assert page.evaluate("() => document.querySelector('#main-content').inert") is False
+            assert page.evaluate("() => document.activeElement.id") == "btn-menu"
+
+            # F9: Partial stream drop displays warning + Retry, restores draft, does not persist broken partial,
+            # and Retry replaces the failed turn cleanly without duplicate user/error bubbles
+            state.stream_mode = "partial_drop"
+            page.fill("#msg-input", "Summarize GTCO earnings")
+            page.click("#btn-send")
+            page.wait_for_selector(".msg__partial-note")
+            assert "Connection interrupted mid-stream." in page.locator(".msg__partial-note").inner_text()
+            assert page.locator("#msg-input").input_value() == "Summarize GTCO earnings"
+            assert page.locator("#messages .msg--user").count() == 1
+            assert page.locator("#messages .msg--ai").count() == 1
+            cached_after_partial = page.evaluate(
+                "() => JSON.parse(localStorage.getItem('nairacle_sessions_v2') || '{\"sessions\":[]}').sessions"
+            )
+            assert all(len(s.get("messages", [])) == 0 for s in cached_after_partial)
+
+            state.stream_mode = "ok"
+            page.locator(".msg__error-actions button", has_text="Retry").click()
+            page.wait_for_selector(".msg--ai .msg__sources")
+            assert page.locator("#messages .msg--user").count() == 1
+            assert page.locator("#messages .msg--ai").count() == 1
+            assert page.locator(".msg__partial-note").count() == 0
+
+            # F17: Active chat has exactly one visible h1 (#thread-title)
+            h1_active = page.evaluate(
+                """() => Array.from(document.querySelectorAll('h1'))
+                    .filter(h => h.offsetParent !== null)
+                    .map(h => h.id)"""
+            )
+            assert h1_active == ["thread-title"]
+
+            # F13/F20: No backdrop-filter on scrolling chat bubbles; light mode separates user bubble & disabled send
+            assert page.locator("#msg-input").input_value() == ""
+            assert page.locator("#btn-send").is_disabled()
+            perf_and_theme = page.evaluate(
+                """() => {
+                    const ai = document.querySelector('.msg__bubble--ai');
+                    const user = document.querySelector('.msg__bubble--user');
+                    const send = document.querySelector('#btn-send');
+                    send.style.transition = 'none';
+                    document.documentElement.setAttribute('data-theme', 'light');
+                    const out = {
+                        aiBlur: getComputedStyle(ai).backdropFilter,
+                        userBlur: getComputedStyle(user).backdropFilter,
+                        lightUserBg: getComputedStyle(user).backgroundColor,
+                        lightDisabledSendBg: getComputedStyle(send).backgroundColor,
+                    };
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    send.style.transition = '';
+                    return out;
+                }"""
+            )
+            assert perf_and_theme["aiBlur"] in ("none", "")
+            assert perf_and_theme["userBlur"] in ("none", "")
+            assert perf_and_theme["lightUserBg"] == "rgba(11, 107, 63, 0.08)"
+            assert perf_and_theme["lightDisabledSendBg"] == "rgba(16, 26, 22, 0.08)"
+
+            # F15: Mobile topbar + New chat visible in active chat and returns to welcome
+            assert page.locator("#btn-topbar-new").is_visible()
+            topbar_new_rect = page.locator("#btn-topbar-new").bounding_box()
+            assert topbar_new_rect is not None and topbar_new_rect["width"] >= 44 and topbar_new_rect["height"] >= 44
+
+            # F10/F14/F16/F18: Sidebar menu keyboard focus, ArrowDown, Escape focus return, updated_at meta, opacity 1 on touch
+            page.evaluate(
+                """() => {
+                    const data = JSON.parse(localStorage.getItem('nairacle_sessions_v2'));
+                    data.sessions[0].created_at = '2026-12-01T10:00:00.000Z';
+                    data.sessions[0].updated_at = '2026-12-19T10:00:00.000Z';
+                    localStorage.setItem('nairacle_sessions_v2', JSON.stringify(data));
+                }"""
+            )
+            page.reload(wait_until="networkidle")
+            page.click("#btn-menu")
+            assert "19" in (page.locator(".session-item__meta").first.text_content() or "")
+            assert page.locator(".session-item").first.get_attribute("title") == "Summarize GTCO earnings"
+            assert (
+                page.evaluate("() => getComputedStyle(document.querySelector('.session-more')).opacity")
+                == "1"
+            )
+            page.locator(".session-more").first.click()
+            assert page.evaluate("() => document.activeElement?.classList.contains('session-rename')") is True
+            page.keyboard.press("ArrowDown")
+            assert page.evaluate("() => document.activeElement?.classList.contains('session-delete')") is True
+            page.keyboard.press("Escape")
+            assert page.evaluate("() => document.activeElement?.classList.contains('session-more')") is True
+            page.keyboard.press("Escape")
+
+            # F15: Clicking mobile topbar + New chat starts fresh welcome
+            page.click("#btn-topbar-new")
+            assert page.locator("#welcome").is_visible()
+            assert page.locator("#btn-topbar-new").is_hidden()
+
+            # F17: '/' focuses composer and Ctrl+K starts new chat
+            page.locator("#btn-info").focus()
+            page.keyboard.press("/")
+            assert page.evaluate("() => document.activeElement.id") == "msg-input"
+
+            assert page_errors == []
+            context.close()
             browser.close()
     finally:
         server.shutdown()

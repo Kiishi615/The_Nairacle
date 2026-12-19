@@ -19,19 +19,20 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=18"/>
+  <link rel="stylesheet" href="style.css?v=19"/>
   <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
   <script defer src="vendor/marked.min.js"></script>
   <script defer src="vendor/purify.min.js"></script>
-  <script defer src="app.js?v=18"></script>
+  <script defer src="app.js?v=19"></script>
 </head>
 <body>
 <div id="app" class="app">
+  <a href="#msg-input" class="skip-link">Skip to composer</a>
 
   <!-- Calm living studio-light backdrop (dark velvet-jade / light pearl-stone mirror) -->
   <div class="app-bg" aria-hidden="true">
-    <img src="bg-dark.webp" alt="" class="app-bg__img app-bg__img--dark"/>
-    <img src="bg-light.webp" alt="" class="app-bg__img app-bg__img--light"/>
+    <img src="bg-dark.webp" alt="" width="1920" height="1080" decoding="async" class="app-bg__img app-bg__img--dark"/>
+    <img src="bg-light.webp" alt="" width="1920" height="1080" decoding="async" class="app-bg__img app-bg__img--light"/>
   </div>
 
   <!-- Mobile drawer backdrop -->
@@ -42,7 +43,7 @@
     <div class="sidebar__header">
       <div class="sidebar__brand-wrap">
         <span class="nairacle-mascot nairacle-mascot--sm" data-mascot-role="idle" aria-hidden="true">
-          <img src="nairacle-no-eyes.webp" alt="" width="32" height="32"/>
+          <img src="nairacle-no-eyes.webp" alt="" width="34" height="34"/>
           <svg viewBox="0 0 100 100" focusable="false">
             <ellipse class="mascot-eye" data-side="l" cx="37" cy="31" rx="2.8" ry="5.2" fill="#111111"/>
             <circle class="mascot-cl" data-side="l" cx="36.2" cy="29.2" r="1.1" fill="#FFFFFF"/>
@@ -52,7 +53,7 @@
         </span>
         <span class="sidebar__brand">Nairacle</span>
       </div>
-      <button type="button" id="btn-sidebar-close" class="icon-btn sidebar__close" aria-label="Close sessions drawer">
+      <button type="button" id="btn-sidebar-close" class="icon-btn sidebar__close" aria-label="Close sessions drawer" title="Close sessions drawer">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
           <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
         </svg>
@@ -84,7 +85,7 @@
     <!-- Borderless quiet header (Fey / Perplexity / ChatGPT restraint) -->
     <header class="topbar">
       <div class="topbar__left">
-        <button type="button" id="btn-menu" class="icon-btn btn-menu" aria-label="Toggle navigation sidebar" aria-expanded="false" aria-controls="sidebar">
+        <button type="button" id="btn-menu" class="icon-btn btn-menu" aria-label="Toggle navigation sidebar" title="Toggle navigation sidebar" aria-expanded="false" aria-controls="sidebar">
           <svg class="icon-sidebar" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.65"/>
             <path d="M9 4v16" stroke="currentColor" stroke-width="1.65"/>
@@ -98,12 +99,17 @@
         </button>
         <div class="topbar__title-group">
           <span id="topbar-brand" class="topbar__brand" hidden>Nairacle</span>
-          <span id="thread-title" class="topbar__title"></span>
+          <h1 id="thread-title" class="topbar__title" hidden></h1>
         </div>
       </div>
 
       <div class="topbar__right">
-        <button type="button" id="btn-theme" class="icon-btn btn-theme" aria-label="Switch to light mode">
+        <button type="button" id="btn-topbar-new" class="icon-btn btn-topbar-new" aria-label="New chat" title="New chat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button type="button" id="btn-theme" class="icon-btn btn-theme" aria-label="Switch to light mode" title="Switch to light mode">
           <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.65"/>
             <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
@@ -112,7 +118,7 @@
             <path d="M20.2 14.4A8.5 8.5 0 0 1 9.6 3.8a8.5 8.5 0 1 0 10.6 10.6Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <button type="button" id="btn-info" class="icon-btn" aria-label="About Nairacle data coverage" aria-expanded="false" aria-controls="info-panel">
+        <button type="button" id="btn-info" class="icon-btn" aria-label="About Nairacle data coverage" title="About Nairacle data coverage" aria-expanded="false" aria-controls="info-panel">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.65"/>
             <path d="M12 10.5v5.5M12 7.5h.01" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
@@ -133,6 +139,9 @@
       </div>
       <p class="info-panel__body">
         Nairacle researches Nigerian Exchange (NGX) equities, Central Bank of Nigeria (CBN) policy, USD/NGN FX flows, and Nigerian macro data using live market and news tools.
+      </p>
+      <p class="info-panel__note">
+        Chats stay private in this browser and clear automatically after 7 days.
       </p>
       <p class="info-panel__note">
         For market research only — not investment advice. Verify execution prices with your broker or NGX feed.
