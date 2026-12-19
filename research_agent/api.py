@@ -68,18 +68,41 @@ def _clip_phrase(text: object, max_len: int = 56) -> str:
     return cleaned[: max_len - 1].rstrip() + "…"
 
 
-_KB_VERBS = (
-    "Triangulating knowledge base on",
-    "Scanning knowledge base for",
-    "Cross-referencing knowledge base on",
-    "Checking research notes for",
+_NAIRA_FX_RE = re.compile(
+    r"\b(naira|ngn|usd/ngn|fx|forex|exchange\s+rate|dollar|parallel\s+market)\b",
+    re.IGNORECASE,
+)
+_CBN_RE = re.compile(
+    r"\b(cbn|mpr|mpc|central\s+bank|interest\s+rate|monetary\s+policy)\b",
+    re.IGNORECASE,
 )
 
-_WEB_VERBS = (
-    "Triangulating live reports on",
-    "Scanning live market coverage for",
-    "Cross-checking web sources on",
+_KB_PROVERBS = (
+    "There is more than one road to the market. Let me check them all.",
+    "One tree does not make a forest. Let me gather more sources.",
+    "Even the market woman checks yesterday's price before she calls today's.",
 )
+
+_WEB_PROVERBS = (
+    "Let me hear what the market is saying today.",
+    "There is more than one road to the market. Let me check them all.",
+    "One tree does not make a forest. Let me gather more sources.",
+)
+
+_NUMBERS_PROVERBS = (
+    "The crab watches its head with its own eyes. I am watching the numbers.",
+    "Let the numbers speak first. Then I will speak.",
+)
+
+_HISTORY_PROVERBS = (
+    "When an elder stumbles, he looks back to see what tripped him. I am checking history.",
+    "Even the market woman checks yesterday's price before she calls today's.",
+    "We look at where we slipped, not only where we fell.",
+)
+
+_DEEP_PROVERB = "The pot that will taste pepper must first feel the fire. Thinking deeply."
+_NAIRA_PROVERB = "The naira has many moods. Let me find out which one it woke up with."
+_CBN_PROVERB = "The CBN has spoken. Let me interpret."
 
 
 def _pick_phrase(options: tuple[str, ...], seed: str) -> str:
@@ -87,8 +110,16 @@ def _pick_phrase(options: tuple[str, ...], seed: str) -> str:
     return options[idx]
 
 
+def _topic_proverb(text: str) -> str | None:
+    if _CBN_RE.search(text):
+        return _CBN_PROVERB
+    if _NAIRA_FX_RE.search(text):
+        return _NAIRA_PROVERB
+    return None
+
+
 def _describe_tool_start(tool_name: str, tool_input: object) -> str:
-    """Build an engaging, query-aware live activity label from tool arguments."""
+    """Build a Yoruba-proverb live activity label from tool name and arguments."""
     args: dict = {}
     if isinstance(tool_input, dict):
         args = tool_input
@@ -104,48 +135,28 @@ def _describe_tool_start(tool_name: str, tool_input: object) -> str:
 
     if tool_name == "search_knowledge_base":
         q = _clip_phrase(args.get("query", ""))
-        if q:
-            return f'{_pick_phrase(_KB_VERBS, q)} "{q}"'
-        return "Scanning the knowledge base"
+        return _topic_proverb(q) or _pick_phrase(_KB_PROVERBS, q or tool_name)
 
     if tool_name == "search_the_internet":
         q = _clip_phrase(args.get("query", ""))
-        if q:
-            return f'{_pick_phrase(_WEB_VERBS, q)} "{q}"'
-        return "Scanning live market coverage"
+        return _topic_proverb(q) or _pick_phrase(_WEB_PROVERBS, q or tool_name)
 
-    if tool_name == "deep_market_research":
+    if tool_name in ("deep_market_research", "escalate_to_opus"):
         focus = _clip_phrase(args.get("sub_topic") or args.get("query", ""))
-        return f'Triangulating deep sources on "{focus}"' if focus else "Triangulating deep market sources"
+        return _topic_proverb(focus) or _DEEP_PROVERB
 
-    if tool_name == "lookup_nigerian_ticker":
-        term = _clip_phrase(args.get("search_term", ""), 40)
-        return f'Resolving NGX ticker for "{term}"' if term else "Resolving NGX ticker"
-
-    if tool_name == "search_stock_price":
-        ticker = _clip_phrase(args.get("ticker", ""), 30)
-        return f"Pulling live NGX quote for {ticker}" if ticker else "Pulling live NGX quote"
+    if tool_name in ("lookup_nigerian_ticker", "search_stock_price", "compute_ema"):
+        seed = _clip_phrase(
+            args.get("ticker") or args.get("stock_name") or args.get("search_term") or tool_name,
+            40,
+        )
+        return _pick_phrase(_NUMBERS_PROVERBS, seed)
 
     if tool_name == "search_historic_stock_price":
-        stock = _clip_phrase(args.get("stock_name", ""), 36)
-        start = str(args.get("start_date") or "").strip()
-        end = str(args.get("end_date") or "").strip()
-        if stock and start and end:
-            return f"Tracing {stock} price history ({start} to {end})"
-        if stock and start:
-            return f"Pulling {stock} price on {start}"
-        if stock:
-            return f"Tracing recent {stock} price curve"
-        return "Tracing NGX price history"
+        seed = _clip_phrase(args.get("stock_name", ""), 36) + str(args.get("start_date") or "")
+        return _pick_phrase(_HISTORY_PROVERBS, seed or tool_name)
 
-    if tool_name == "compute_ema":
-        stock = _clip_phrase(args.get("stock_name", ""), 36)
-        return f"Computing 20 & 50-day EMA trend for {stock}" if stock else "Computing 20 & 50-day EMA trend"
-
-    if tool_name == "escalate_to_opus":
-        return "Cross-checking thesis with deep analysis"
-
-    return _TOOL_LABELS.get(tool_name, f"Running {tool_name}")
+    return _TOOL_LABELS.get(tool_name, "Let me hear what the market is saying today.")
 
 
 def _tool_output_text(output: object) -> str:

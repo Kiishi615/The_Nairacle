@@ -855,7 +855,7 @@
       retryBtn.type = "button";
       retryBtn.className = "btn-inline";
       retryBtn.textContent = "Retry";
-      retryBtn.addEventListener("click", () => send(m.retryPrompt));
+      retryBtn.addEventListener("click", () => send(m.retryPrompt, { isRetry: true }));
       errActions.appendChild(retryBtn);
       bubble.appendChild(errActions);
     } else if (!m.isError) {
@@ -1227,12 +1227,13 @@
   /* ------------------------------------------------------------------ */
   /* Streaming Send (Hoisted SSE parser + EOF flush + Abort + Provenance) */
   /* ------------------------------------------------------------------ */
-  async function send(overrideText) {
+  async function send(overrideText, opts) {
     const txt = (typeof overrideText === "string" ? overrideText : el.input.value).trim();
     if (!txt || st.loading) return;
 
     clearError();
     const isFromComposer = typeof overrideText !== "string";
+    const isRetry = !!(opts && opts.isRetry);
     const wasEmptyThread = st.messages.length === 0;
 
     if (!st.activeId) {
@@ -1287,7 +1288,7 @@
     st.abortCtrl = ctrl;
     setStreamingControls(true);
 
-    const live = createLiveAiBubble();
+    const live = createLiveAiBubble(txt, isRetry);
     let fullText = "";
     let doneText = "";
     let streamError = "";
@@ -1406,7 +1407,7 @@
         aborted = true;
       } else if (!streamOk) {
         removeLiveAiBubble(live.wrapper);
-        showTyping(true);
+        showTyping(true, RETRY_ACTIVITY_LABEL);
         const fallback = await api("/chat", {
           method: "POST",
           body: JSON.stringify({ content: txt, history: historyPayload }),
@@ -1581,25 +1582,42 @@
     live.activityLogEl.appendChild(step);
   }
 
-  const INITIAL_ACTIVITY_LABELS = [
-    "Mapping your question",
-    "Framing the research angle",
-    "Zeroing in on the signal",
-  ];
+  const START_ACTIVITY_LABEL =
+    "Whoever asks the way does not get lost. You have asked well.";
+  const RETRY_ACTIVITY_LABEL =
+    "When the king's palace burns, the new one is finer. Trying again.";
+  const NAIRA_ACTIVITY_LABEL =
+    "The naira has many moods. Let me find out which one it woke up with.";
+  const CBN_ACTIVITY_LABEL = "The CBN has spoken. Let me interpret.";
 
   const SYNTHESIS_ACTIVITY_LABELS = [
-    "Triangulating findings",
-    "Distilling the signal",
-    "Connecting the dots",
-    "Weighing the evidence",
+    "Many stars cannot do the work of one moon. Putting it all together.",
+    "Your own palm does not deceive you. Checking my figures again.",
+    "Gently, gently, the pig's snout enters the fence.",
+    "Let the numbers speak first. Then I will speak.",
+    "The pot that will taste pepper must first feel the fire. Thinking deeply.",
+    "We look at where we slipped, not only where we fell.",
+    "When an elder stumbles, he looks back to see what tripped him. I am checking history.",
   ];
 
   let activityTurnCounter = 0;
 
-  function createLiveAiBubble() {
+  function pickOpeningLabel(promptText, isRetry) {
+    if (isRetry) return RETRY_ACTIVITY_LABEL;
+    const q = String(promptText || "");
+    if (/\b(cbn|mpr|mpc|central\s+bank|interest\s+rate|monetary\s+policy)\b/i.test(q)) {
+      return CBN_ACTIVITY_LABEL;
+    }
+    if (/\b(naira|ngn|usd\/ngn|fx|forex|exchange\s+rate|dollar|parallel\s+market)\b/i.test(q)) {
+      return NAIRA_ACTIVITY_LABEL;
+    }
+    return START_ACTIVITY_LABEL;
+  }
+
+  function createLiveAiBubble(promptText, isRetry) {
     setWelcomeMode(false);
-    const initialLabel =
-      INITIAL_ACTIVITY_LABELS[activityTurnCounter % INITIAL_ACTIVITY_LABELS.length];
+    const initialLabel = pickOpeningLabel(promptText, isRetry);
+    const turnOffset = activityTurnCounter;
     activityTurnCounter += 1;
 
     const wrapper = document.createElement("article");
@@ -1629,7 +1647,7 @@
       activityLabelEl: wrapper.querySelector(".research-activity__label"),
       activityLogEl: wrapper.querySelector(".research-activity__log"),
       activeStepLabel: "",
-      synthStep: 0,
+      synthStep: turnOffset,
     };
   }
 
@@ -1656,7 +1674,9 @@
         break;
 
       case "tool_start": {
-        const label = (data && (data.label || data.tool)) || "Searching market sources";
+        const label =
+          (data && (data.label || data.tool)) ||
+          "Let me hear what the market is saying today.";
         cb.onTool(label);
         live.activeStepLabel = label;
         if (live.activityEl) live.activityEl.hidden = false;
@@ -1693,7 +1713,11 @@
     }
   }
 
-  function showTyping(on) {
+  function showTyping(on, customLabel) {
+    if (on && customLabel) {
+      const lbl = el.typing.querySelector(".research-activity__label");
+      if (lbl) lbl.textContent = customLabel;
+    }
     el.typing.style.display = on ? "" : "none";
     if (on) scrollDown(true);
   }
