@@ -418,10 +418,18 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             assert last_req["history"][0]["role"] == "user"
             assert last_req["history"][1]["role"] == "assistant"
 
-            # 6b. Sidebar omits message counts and supports inline chat rename persisted across reload
+            # 6b. Sidebar omits message counts; rename & delete live inside hover-revealed overflow menu
             page.click("#btn-menu")
             sidebar_text = page.locator("#session-list").inner_text()
             assert "msg" not in sidebar_text.lower()
+            assert page.locator(".session-rename").count() == 0
+            assert page.locator(".session-delete").count() == 0
+            assert (
+                page.evaluate("() => getComputedStyle(document.querySelector('.session-more')).opacity")
+                == "0"
+            )
+            page.locator(".session-row").first.hover()
+            page.locator(".session-more").first.click()
             page.locator(".session-rename").first.click()
             rename_input = page.locator(".session-rename-input")
             rename_input.fill("NGX Banking Watchlist")
@@ -455,8 +463,10 @@ def test_playwright_frontend_workflows_security_and_responsive_layout():
             page.wait_for_timeout(100)
             assert page.locator("#session-list .session-item").count() == 2
 
-            # 8. Session delete flow removes from browser storage cleanly
+            # 8. Session delete flow via hover-revealed overflow menu removes from browser storage cleanly
             page.click("#btn-menu")
+            page.locator(".session-row").first.hover()
+            page.locator(".session-more").first.click()
             page.locator(".session-delete").first.click()
             page.locator(".session-confirm__btn--danger").click()
             page.wait_for_function(

@@ -545,7 +545,7 @@ a {
 .sidebar__nav {
   flex: 1;
   overflow-y: auto;
-  padding: 0 10px 18px;
+  padding: 0 10px 72px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -591,6 +591,7 @@ a {
 }
 
 .session-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -598,8 +599,13 @@ a {
   transition: background-color 150ms var(--ease-out);
 }
 
-.session-row.is-active {
+.session-row.is-active,
+.session-row.is-menu-open {
   background: var(--glass-active);
+}
+
+.session-row.is-menu-open {
+  z-index: 20;
 }
 
 .session-item {
@@ -640,30 +646,77 @@ a {
   color: var(--text-muted);
 }
 
-.session-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-  padding-right: 2px;
-}
-
-.session-rename,
-.session-delete {
+.session-more {
   flex-shrink: 0;
   min-width: 34px;
   min-height: 36px;
+  margin-right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--text-muted);
-  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
+  opacity: 0.65;
+  transition: opacity 140ms ease, background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
 }
 
-.session-rename:active,
-.session-delete:active {
+.session-row.is-active .session-more,
+.session-row.is-menu-open .session-more {
+  opacity: 1;
+}
+
+.session-more:active {
   transform: scale(0.95);
+}
+
+.session-menu {
+  position: absolute;
+  right: 4px;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 148px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-surface-strong);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--glass-shadow-sm);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  transform-origin: top right;
+  animation: sessionMenuIn 150ms var(--ease-out) both;
+}
+
+@keyframes sessionMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.session-menu__item {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 7px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.session-menu__item--danger {
+  color: var(--text-danger);
 }
 
 .session-rename-form {
@@ -1778,14 +1831,57 @@ a.source-chip--link:focus-visible {
     color: var(--text-primary);
   }
 
-  .session-rename:hover {
+  .session-more,
+  .session-row.is-active .session-more {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    margin-right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .session-more:active {
+    transform: translateY(-50%) scale(0.95);
+  }
+
+  .session-row:hover .session-more,
+  .session-row:focus-within .session-more,
+  .session-row.is-menu-open .session-more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .session-row:hover .session-item,
+  .session-row:focus-within .session-item,
+  .session-row.is-menu-open .session-item {
+    padding-right: 40px;
+  }
+
+  .session-more:hover {
     background: var(--glass-hover);
     color: var(--text-primary);
   }
 
-  .session-delete:hover {
+  .session-menu__item:hover {
+    background: var(--glass-hover);
+  }
+
+  .session-menu__item--danger:hover {
     background: var(--bg-danger);
     color: var(--text-danger);
+  }
+
+  .msg__actions {
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .msg--ai:hover .msg__actions,
+  .msg--ai:focus-within .msg__actions,
+  .msg--ai .msg__actions:has(.is-copied) {
+    opacity: 1;
   }
 
   .prompt-chip:hover {
@@ -1855,8 +1951,8 @@ a.source-chip--link:focus-visible {
   .btn-new-chat,
   .session-row,
   .session-item,
-  .session-rename,
-  .session-delete,
+  .session-more,
+  .session-menu__item,
   .prompt-chip,
   .msg__action-btn,
   .btn-send,
@@ -1895,7 +1991,8 @@ a.source-chip--link:focus-visible {
   }
 
   .research-activity__label,
-  .research-activity__step {
+  .research-activity__step,
+  .session-menu {
     animation: none;
   }
 

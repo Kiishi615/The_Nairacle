@@ -30,6 +30,7 @@
     loadToken: 0,
     confirmDeleteId: null,
     editingSessionId: null,
+    openMenuId: null,
     retryFn: null,
     sidebarDesktopCollapsed: false,
     creatingSession: false,
@@ -516,6 +517,7 @@
     st.activeId = id;
     st.confirmDeleteId = null;
     st.editingSessionId = null;
+    st.openMenuId = null;
     renderSessions();
     updateThreadTitle();
     if (!isDesktop()) closeSidebar();
@@ -526,6 +528,7 @@
   function renameSession(id, rawTitle) {
     const cleaned = String(rawTitle || "").trim().slice(0, 80);
     st.editingSessionId = null;
+    st.openMenuId = null;
     if (cleaned) {
       const sess = st.sessions.find((s) => s.id === id);
       if (sess) {
@@ -540,6 +543,7 @@
 
   async function delSession(id) {
     st.confirmDeleteId = null;
+    st.openMenuId = null;
     if (st.editingSessionId === id) st.editingSessionId = null;
     st.sessions = st.sessions.filter((s) => s.id !== id);
     if (st.activeId === id) {
@@ -576,9 +580,13 @@
       const isActive = s.id === st.activeId;
       const isConfirming = st.confirmDeleteId === s.id;
       const isEditing = st.editingSessionId === s.id;
+      const isMenuOpen = st.openMenuId === s.id;
 
       const row = document.createElement("div");
-      row.className = "session-row" + (isActive ? " is-active" : "");
+      row.className =
+        "session-row" +
+        (isActive ? " is-active" : "") +
+        (isMenuOpen ? " is-menu-open" : "");
 
       if (isEditing) {
         const form = document.createElement("form");
@@ -679,42 +687,68 @@
         confirmWrap.appendChild(cancelBtn);
         row.appendChild(confirmWrap);
       } else {
-        const actions = document.createElement("div");
-        actions.className = "session-actions";
-
-        const renameBtn = document.createElement("button");
-        renameBtn.type = "button";
-        renameBtn.className = "session-rename";
-        renameBtn.setAttribute("aria-label", "Rename chat " + (s.title || "Untitled chat"));
-        renameBtn.innerHTML =
-          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-          '<path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "session-more";
+        moreBtn.setAttribute("aria-label", "Chat options for " + (s.title || "Untitled chat"));
+        moreBtn.setAttribute("aria-haspopup", "menu");
+        moreBtn.setAttribute("aria-expanded", String(isMenuOpen));
+        moreBtn.innerHTML =
+          '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">' +
+          '<circle cx="5" cy="12" r="1.75"/>' +
+          '<circle cx="12" cy="12" r="1.75"/>' +
+          '<circle cx="19" cy="12" r="1.75"/>' +
           "</svg>";
-        renameBtn.addEventListener("click", (e) => {
+        moreBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           st.confirmDeleteId = null;
-          st.editingSessionId = s.id;
-          renderSessions();
-        });
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "session-delete";
-        delBtn.setAttribute("aria-label", "Delete chat " + (s.title || "Untitled chat"));
-        delBtn.innerHTML =
-          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-          '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
-          "</svg>";
-        delBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
           st.editingSessionId = null;
-          st.confirmDeleteId = s.id;
+          st.openMenuId = isMenuOpen ? null : s.id;
           renderSessions();
         });
+        row.appendChild(moreBtn);
 
-        actions.appendChild(renameBtn);
-        actions.appendChild(delBtn);
-        row.appendChild(actions);
+        if (isMenuOpen) {
+          const menu = document.createElement("div");
+          menu.className = "session-menu";
+          menu.setAttribute("role", "menu");
+
+          const renameBtn = document.createElement("button");
+          renameBtn.type = "button";
+          renameBtn.className = "session-menu__item session-rename";
+          renameBtn.setAttribute("role", "menuitem");
+          renameBtn.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+            '<path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
+            "</svg><span>Rename</span>";
+          renameBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            st.openMenuId = null;
+            st.confirmDeleteId = null;
+            st.editingSessionId = s.id;
+            renderSessions();
+          });
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "session-menu__item session-menu__item--danger session-delete";
+          delBtn.setAttribute("role", "menuitem");
+          delBtn.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+            '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
+            "</svg><span>Delete</span>";
+          delBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            st.openMenuId = null;
+            st.editingSessionId = null;
+            st.confirmDeleteId = s.id;
+            renderSessions();
+          });
+
+          menu.appendChild(renameBtn);
+          menu.appendChild(delBtn);
+          row.appendChild(menu);
+        }
       }
 
       frag.appendChild(row);
@@ -1057,8 +1091,20 @@
   }
 
   function setupDrawerGesturesAndKeyboard() {
+    document.addEventListener("click", (e) => {
+      if (st.openMenuId && (!e.target || !e.target.closest(".session-row.is-menu-open"))) {
+        st.openMenuId = null;
+        renderSessions();
+      }
+    });
+
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        if (st.openMenuId) {
+          st.openMenuId = null;
+          renderSessions();
+          return;
+        }
         if (!el.infoPanel.hidden) {
           toggleInfoPanel(false);
           el.btnInfo.focus();
