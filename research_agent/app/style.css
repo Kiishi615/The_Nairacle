@@ -61,8 +61,7 @@
   --glass-chip: rgba(255, 255, 255, 0.055);
   --glass-chip-hover: rgba(255, 255, 255, 0.11);
   --bubble-ai-bg: linear-gradient(145deg, rgba(24, 36, 36, 0.92) 0%, rgba(16, 25, 25, 0.94) 100%);
-  --glass-user: rgba(134, 226, 192, 0.095);
-  --glass-user-border: rgba(134, 226, 192, 0.22);
+  --glass-user: rgba(255, 255, 255, 0.085);
   --btn-disabled-bg: rgba(255, 255, 255, 0.08);
   --glass-hover: rgba(255, 255, 255, 0.075);
   --glass-active: rgba(255, 255, 255, 0.1);
@@ -152,8 +151,7 @@
   --glass-chip: rgba(255, 255, 255, 0.62);
   --glass-chip-hover: rgba(255, 255, 255, 0.9);
   --bubble-ai-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(249, 251, 249, 0.92) 100%);
-  --glass-user: rgba(11, 107, 63, 0.08);
-  --glass-user-border: rgba(11, 107, 63, 0.16);
+  --glass-user: rgba(255, 255, 255, 0.72);
   --btn-disabled-bg: rgba(16, 26, 22, 0.08);
   --glass-hover: rgba(16, 26, 22, 0.055);
   --glass-active: rgba(16, 26, 22, 0.08);
@@ -1233,7 +1231,11 @@ a {
   padding: 12px 16px;
   border-radius: 18px;
   background: var(--glass-user);
-  border: 1px solid var(--glass-user-border);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid var(--glass-border);
+  border-top-color: var(--glass-border-top);
+  box-shadow: var(--glass-specular), var(--glass-shadow-sm);
   font-family: var(--font-ui);
   color: var(--text-primary);
 }

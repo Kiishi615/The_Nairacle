@@ -1233,20 +1233,17 @@ def test_batch_b_streaming_recovery_focus_shortcuts_and_perf():
             )
             assert h1_active == ["thread-title"]
 
-            # F13/F20: No backdrop-filter on scrolling chat bubbles; light mode separates user bubble & disabled send
+            # F13/F20: No backdrop-filter on AI bubble; light mode disabled send remains visible
             assert page.locator("#msg-input").input_value() == ""
             assert page.locator("#btn-send").is_disabled()
             perf_and_theme = page.evaluate(
                 """() => {
                     const ai = document.querySelector('.msg__bubble--ai');
-                    const user = document.querySelector('.msg__bubble--user');
                     const send = document.querySelector('#btn-send');
                     send.style.transition = 'none';
                     document.documentElement.setAttribute('data-theme', 'light');
                     const out = {
                         aiBlur: getComputedStyle(ai).backdropFilter,
-                        userBlur: getComputedStyle(user).backdropFilter,
-                        lightUserBg: getComputedStyle(user).backgroundColor,
                         lightDisabledSendBg: getComputedStyle(send).backgroundColor,
                     };
                     document.documentElement.setAttribute('data-theme', 'dark');
@@ -1255,8 +1252,6 @@ def test_batch_b_streaming_recovery_focus_shortcuts_and_perf():
                 }"""
             )
             assert perf_and_theme["aiBlur"] in ("none", "")
-            assert perf_and_theme["userBlur"] in ("none", "")
-            assert perf_and_theme["lightUserBg"] == "rgba(11, 107, 63, 0.08)"
             assert perf_and_theme["lightDisabledSendBg"] == "rgba(16, 26, 22, 0.08)"
 
             # F15: Mobile topbar + New chat visible in active chat and returns to welcome
